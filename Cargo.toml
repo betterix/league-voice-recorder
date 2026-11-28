@@ -24,11 +24,11 @@ rodio = "0.23"
 cpal = "0.18"
 wasapi = "0.27"
 rusty_mp3 = "1.2"
-tauri = { version = "2.12", features = ["tray-icon", "image-png", "image-ico"] }
+tauri = { version = "2.13", features = ["tray-icon", "image-png", "image-ico"] }
 tauri-plugin-single-instance = "2.5"
 
 [build-dependencies]
-tauri-build = "2.7"
+tauri-build = "2.8"
 
 [profile.dev]
 opt-level = 0
