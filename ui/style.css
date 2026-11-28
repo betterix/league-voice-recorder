@@ -1939,6 +1939,43 @@ body {
   filter: brightness(1.1);
 }
 
+.onboarding-lang-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.onboarding-lang-btn {
+  flex: 1 1 130px;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: center;
+}
+
+[data-theme="light"] .onboarding-lang-btn {
+  background: #F8FAFC;
+}
+
+.onboarding-lang-btn:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: var(--text-main);
+}
+
+.onboarding-lang-btn.active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: #38BDF8;
+  color: #38BDF8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.2);
+}
+
 .btn-save-details {
   background: #059669 !important;
   color: #FFF !important;

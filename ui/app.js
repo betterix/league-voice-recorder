@@ -1272,10 +1272,25 @@ function renderOnboardingStep() {
   const backEl = document.getElementById("onboarding-btn-back");
   const nextEl = document.getElementById("onboarding-btn-next");
   const dotsEl = document.getElementById("onboarding-dots");
+  const langPickerEl = document.getElementById("onboarding-lang-picker");
 
   if (badgeEl) badgeEl.innerText = t("onboarding.step_badge", { current: onboardingStepIdx + 1, total });
   if (titleEl) titleEl.innerText = t(step.titleKey);
   if (bodyEl) bodyEl.innerText = t(step.bodyKey);
+  if (langPickerEl) {
+    if (onboardingStepIdx === 0) {
+      const langs = (availableLanguages && Object.keys(availableLanguages).length > 0)
+        ? availableLanguages
+        : { en: "English", hu: "Magyar (Hungarian)" };
+      langPickerEl.innerHTML = Object.entries(langs).map(([code, name]) => {
+        const activeCls = code === currentLanguage ? " active" : "";
+        return `<button type="button" class="onboarding-lang-btn${activeCls}" onclick="selectOnboardingLanguage('${escapeHtml(code)}')">${escapeHtml(name)}</button>`;
+      }).join("");
+      langPickerEl.style.display = "flex";
+    } else {
+      langPickerEl.style.display = "none";
+    }
+  }
   if (skipEl) skipEl.innerText = t("onboarding.skip");
   if (backEl) {
     backEl.innerText = t("onboarding.back");
@@ -1297,6 +1312,11 @@ function renderOnboardingStep() {
   }
 
   requestAnimationFrame(positionOnboardingSpotlight);
+}
+
+async function selectOnboardingLanguage(langCode) {
+  await changeLanguage(langCode);
+  renderOnboardingStep();
 }
 
 function positionOnboardingSpotlight() {

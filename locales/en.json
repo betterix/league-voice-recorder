@@ -298,7 +298,7 @@
         "finish": "Finish ✓",
         "replay_btn": "🎓 Walkthrough",
         "s1_title": "👋 Welcome to League Voice Recorder!",
-        "s1_body": "This app automatically records your Discord team comms during League matches and syncs them to your .rofl replays. Let's take a quick 30-second tour of the essentials.",
+        "s1_body": "Choose your language below, then let's take a quick 30-second tour of how automatic recording and replay sync work.",
         "s2_title": "🟢 System Health at a Glance",
         "s2_body": "Check here to see if Discord and the League Client are detected. If Discord asks you to approve 'Discord StreamKit Overlay', that's us syncing your mute button so we never record you while muted.",
         "s3_title": "🎙️ Hands-Free Voice Recording",
@@ -309,5 +309,16 @@
         "s5_body": "All finished matches are saved here as <GameID>.mp3. Click Play to listen with the built-in voice player, add team tags & notes, or sync with your team's cloud server.",
         "s6_title": "⚙️ One-Time Check (Auto-Saved)",
         "s6_body": "Pick your Microphone, make sure Enable Replay API is enabled (1-click fix if needed), and customize the Floating In-Game HUD. Every change saves automatically — you're ready to play!"
+    },
+    "discord_auth": {
+        "title": "Connect Discord Mute Sync",
+        "subtitle": "One-time permission to detect your Discord mute & deafen state",
+        "body_prefix": "When you click Continue to Discord, Discord will show an authorization popup named ",
+        "body_suffix": ".",
+        "body_sub": "This is League Voice Recorder requesting read-only local access to your mute/deafen status so it doesn't record your microphone while you are muted in Discord. You only need to approve this once.",
+        "scope_ipc": "🔒 Read-Only Local IPC",
+        "scope_mute": "🎙️ Mute & Deafen Sync Only",
+        "later": "Later",
+        "continue": "Continue to Discord →"
     }
 }

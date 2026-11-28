@@ -513,29 +513,28 @@
       </div>
 
       <div class="discord-auth-heading">
-        <h2 class="modal-title" style="font-size: 17px;">Connect Discord Mute Sync</h2>
-        <p class="modal-subtitle">One-time permission to detect your Discord mute &amp; deafen state</p>
+        <h2 class="modal-title" style="font-size: 17px;" data-i18n="discord_auth.title">Connect Discord Mute Sync</h2>
+        <p class="modal-subtitle" data-i18n="discord_auth.subtitle">One-time permission to detect your Discord mute &amp; deafen state</p>
       </div>
 
       <div class="modal-body" style="gap: 12px;">
         <div class="discord-auth-callout">
           <p class="discord-auth-text-main">
-            When you click <b>Continue to Discord</b>, Discord will show an authorization popup named
-            <span class="discord-auth-pill">Discord StreamKit Overlay</span>.
+            <span data-i18n="discord_auth.body_prefix">When you click Continue to Discord, Discord will show an authorization popup named </span><span class="discord-auth-pill">Discord StreamKit Overlay</span><span data-i18n="discord_auth.body_suffix">.</span>
           </p>
-          <p class="discord-auth-text-sub">
-            This is <b>League Voice Recorder</b> requesting read-only local access to your mute/deafen status so it doesn't record your microphone while you are muted in Discord. You only need to approve this once.
+          <p class="discord-auth-text-sub" data-i18n="discord_auth.body_sub">
+            This is League Voice Recorder requesting read-only local access to your mute/deafen status so it doesn't record your microphone while you are muted in Discord. You only need to approve this once.
           </p>
         </div>
         <div class="discord-auth-scope-row">
-          <span class="discord-auth-scope-tag">🔒 Read-Only Local IPC</span>
-          <span class="discord-auth-scope-tag">🎙️ Mute &amp; Deafen Sync Only</span>
+          <span class="discord-auth-scope-tag" data-i18n="discord_auth.scope_ipc">🔒 Read-Only Local IPC</span>
+          <span class="discord-auth-scope-tag" data-i18n="discord_auth.scope_mute">🎙️ Mute &amp; Deafen Sync Only</span>
         </div>
       </div>
 
       <div class="modal-footer" style="padding-top: 14px;">
-        <button class="btn-small btn-discord-later" onclick="respondDiscordAuth(false)">Later</button>
-        <button class="btn-small btn-discord-continue" onclick="respondDiscordAuth(true)">Continue to Discord →</button>
+        <button class="btn-small btn-discord-later" onclick="respondDiscordAuth(false)" data-i18n="discord_auth.later">Later</button>
+        <button class="btn-small btn-discord-continue" onclick="respondDiscordAuth(true)" data-i18n="discord_auth.continue">Continue to Discord →</button>
       </div>
     </div>
   </div>
@@ -591,6 +590,7 @@
       </div>
       <h3 id="onboarding-title" class="onboarding-title"></h3>
       <p id="onboarding-body" class="onboarding-body"></p>
+      <div id="onboarding-lang-picker" class="onboarding-lang-picker" style="display: none;"></div>
       <div class="onboarding-footer">
         <div id="onboarding-dots" class="onboarding-dots"></div>
         <div class="onboarding-actions">

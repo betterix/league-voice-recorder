@@ -298,7 +298,7 @@
         "finish": "Kész ✓",
         "replay_btn": "🎓 Bemutató",
         "s1_title": "👋 Üdv a League Voice Recorderben!",
-        "s1_body": "Az app automatikusan rögzíti a Discord csapatbeszélgetést a League meccsek alatt, és szinkronizálja a .rofl replay-ekkel. Nézzük meg 30 másodperc alatt a legfontosabbakat!",
+        "s1_body": "Válaszd ki alul a nyelvet, majd nézzük meg 30 másodperc alatt, hogyan működik az automata felvétel és replay szinkron!",
         "s2_title": "🟢 Rendszerállapot egy pillantásra",
         "s2_body": "Itt látod, hogy a Discord és a League kliens fut-e. Ha a Discord rákérdez a 'Discord StreamKit Overlay' engedélyére, az mi vagyunk — így látjuk, ha némítva vagy, és nem veszünk fel olyankor.",
         "s3_title": "🎙️ Automata hangfelvétel",
@@ -308,6 +308,17 @@
         "s5_title": "📁 Mentett felvételeid",
         "s5_body": "Minden lejátszott meccs itt jelenik meg <GameID>.mp3 néven. A Play gombbal visszahallgathatod a beépített lejátszóval, adhatsz hozzá csapatnevet és jegyzetet, vagy feltöltheted felhőbe.",
         "s6_title": "⚙️ Gyors beállítás (Automatikus mentés)",
-        "s6_body": "Válaszd ki a mikrofonodat, kapcsold be az Enable Replay API-t (1 kattintás), és szabd testre a lebegő in-game HUD-ot. Minden módosítás automatikusan mentődik — jó játékot!"
+        "s6_body": "Válaszd ki a mikrofonodat, kapcsold be az Enable Replay API-t (1 kattintás), és állítsd be a játék közbeni lebegő HUD-ot igényeid szerint. Minden beállítás automatikusan mentődik — jó játékot!"
+    },
+    "discord_auth": {
+        "title": "Discord Némítás Szinkron",
+        "subtitle": "Egyszeri engedély a Discord némítás és süketítés állapotának figyeléséhez",
+        "body_prefix": "Amikor a Tovább a Discordhoz gombra kattintasz, a Discord megjelenít egy engedélyező ablakot ",
+        "body_suffix": " néven.",
+        "body_sub": "Ez valójában a League Voice Recorder, amely csak olvasható helyi hozzáférést kér a némítási állapotodhoz, hogy ne vegye fel a mikrofonodat, amíg Discordban le vagy némítva. Ezt csak egyszer kell jóváhagynod.",
+        "scope_ipc": "🔒 Csak olvasható helyi IPC",
+        "scope_mute": "🎙️ Csak némítás/süketítés figyelés",
+        "later": "Később",
+        "continue": "Tovább a Discordhoz →"
     }
 }
