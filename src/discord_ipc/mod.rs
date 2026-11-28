@@ -1,6 +1,7 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use serde_json::Value;
+use tokio::sync::Notify;
 
 pub const STREAMKIT_CLIENT_ID: &str = "207646673902501888";
 pub const TOKEN_URL: &str = "https://streamkit.discord.com/overlay/token";
@@ -60,6 +61,9 @@ pub fn decode_frame(buf: &[u8]) -> Option<(IpcOpcode, &[u8], usize)> {
 pub struct DiscordVoiceState {
     pub is_muted: Arc<AtomicBool>,
     pub is_deafened: Arc<AtomicBool>,
+    /// 0 = idle, 1 = waiting for user confirmation, 2 = confirmed, 3 = dismissed
+    pub auth_prompt_state: Arc<AtomicU8>,
+    pub auth_notify: Arc<Notify>,
 }
 
 impl DiscordVoiceState {
@@ -67,7 +71,23 @@ impl DiscordVoiceState {
         Self {
             is_muted: Arc::new(AtomicBool::new(false)),
             is_deafened: Arc::new(AtomicBool::new(false)),
+            auth_prompt_state: Arc::new(AtomicU8::new(0)),
+            auth_notify: Arc::new(Notify::new()),
         }
+    }
+
+    pub fn is_auth_prompt_pending(&self) -> bool {
+        self.auth_prompt_state.load(Ordering::SeqCst) == 1
+    }
+
+    pub fn confirm_auth(&self) {
+        self.auth_prompt_state.store(2, Ordering::SeqCst);
+        self.auth_notify.notify_waiters();
+    }
+
+    pub fn dismiss_auth(&self) {
+        self.auth_prompt_state.store(3, Ordering::SeqCst);
+        self.auth_notify.notify_waiters();
     }
 
     pub fn update_from_json(&self, json: &Value) {
@@ -172,7 +192,24 @@ impl DiscordVoiceState {
                             }
 
                             if !authed {
-                                tracing::info!("Requesting Discord IPC authorization...");
+                                // Wait for the user to confirm the in-app explanation popup before triggering Discord's StreamKit dialog
+                                if self.auth_prompt_state.load(Ordering::SeqCst) == 0 {
+                                    self.auth_prompt_state.store(1, Ordering::SeqCst);
+                                }
+                                while self.auth_prompt_state.load(Ordering::SeqCst) == 1 && !stop_signal.load(Ordering::Relaxed) {
+                                    tokio::select! {
+                                        _ = self.auth_notify.notified() => {},
+                                        _ = tokio::time::sleep(tokio::time::Duration::from_millis(500)) => {},
+                                    }
+                                }
+                                if stop_signal.load(Ordering::Relaxed) || self.auth_prompt_state.load(Ordering::SeqCst) != 2 {
+                                    // User dismissed for now; wait before checking again
+                                    tokio::time::sleep(tokio::time::Duration::from_secs(10)).await;
+                                    continue;
+                                }
+                                self.auth_prompt_state.store(0, Ordering::SeqCst);
+
+                                tracing::info!("🔗 Requesting Discord IPC authorization (Discord will prompt you to approve 'Discord StreamKit Overlay' — this is League Voice Recorder syncing your mute/deafen status).");
                                 let auth_req = serde_json::json!({
                                     "cmd": "AUTHORIZE",
                                     "args": {

@@ -381,6 +381,7 @@ struct StatusDto {
     rep_detail: String,
     match_clock: Option<String>,
     replay_volume: u32,
+    discord_auth_pending: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -436,6 +437,7 @@ async fn get_status(state: tauri::State<'_, Arc<AppState>>) -> Result<StatusDto,
         rep_detail: rep_stat.1,
         match_clock: clk,
         replay_volume: vol_int,
+        discord_auth_pending: state.discord_voice.is_auth_prompt_pending(),
     })
 }
 
@@ -2096,6 +2098,17 @@ fn get_app_version() -> &'static str {
 }
 
 #[tauri::command]
+fn respond_discord_auth_prompt(confirmed: bool, state: tauri::State<'_, Arc<AppState>>) {
+    if confirmed {
+        state.discord_voice.confirm_auth();
+        state.log("🔗 Opening Discord authorization prompt for mute/deafen sync...");
+    } else {
+        state.discord_voice.dismiss_auth();
+        state.log("ℹ️ Discord mute sync authorization deferred.");
+    }
+}
+
+#[tauri::command]
 fn is_dev_mode() -> bool {
     cfg!(debug_assertions)
 }
@@ -2551,6 +2564,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             get_translations,
             get_app_version,
             is_dev_mode,
+            respond_discord_auth_prompt,
             get_current_patch,
         ])
         .run(tauri::generate_context!())

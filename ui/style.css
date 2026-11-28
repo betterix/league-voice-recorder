@@ -1499,6 +1499,185 @@ body {
   padding-top: 12px;
 }
 
+/* Discord StreamKit Authorization Notice Modal */
+@keyframes discordModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.discord-auth-card {
+  max-width: 470px;
+  border: 1px solid rgba(88, 101, 242, 0.45);
+  background:
+    radial-gradient(circle at top right, rgba(88, 101, 242, 0.14), transparent 55%),
+    var(--bg-card);
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  animation: discordModalIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  padding: 20px 22px;
+}
+
+.discord-auth-hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.discord-auth-badges {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.discord-auth-app-icon,
+.discord-auth-discord-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.discord-auth-app-icon {
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  padding: 6px;
+}
+
+.discord-auth-app-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.discord-auth-discord-icon {
+  background: rgba(88, 101, 242, 0.16);
+  border: 1px solid rgba(88, 101, 242, 0.45);
+  color: #7289da;
+}
+
+.discord-auth-connector {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.discord-auth-connector span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.55);
+}
+
+.discord-auth-connector span:nth-child(2) {
+  background: #5865F2;
+  box-shadow: 0 0 6px rgba(88, 101, 242, 0.8);
+}
+
+.discord-auth-heading {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-inner);
+}
+
+.discord-auth-callout {
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border-inner);
+  border-left: 3px solid #5865F2;
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+[data-theme="light"] .discord-auth-callout {
+  background: #F8FAFC;
+}
+
+.discord-auth-text-main {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-main);
+}
+
+.discord-auth-text-sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.discord-auth-pill {
+  display: inline-block;
+  background: rgba(88, 101, 242, 0.18);
+  border: 1px solid rgba(88, 101, 242, 0.4);
+  color: #A5B4FC;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 1px 7px;
+  border-radius: 5px;
+}
+
+[data-theme="light"] .discord-auth-pill {
+  color: #4338CA;
+}
+
+.discord-auth-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.discord-auth-scope-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid var(--border-inner);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.btn-discord-later {
+  background: transparent !important;
+  border: 1px solid var(--border-color) !important;
+  color: var(--text-muted) !important;
+  padding: 7px 14px !important;
+  border-radius: 7px !important;
+  transition: all 0.15s ease;
+}
+
+.btn-discord-later:hover {
+  color: var(--text-main) !important;
+  background: rgba(148, 163, 184, 0.1) !important;
+}
+
+.btn-discord-continue {
+  background: linear-gradient(135deg, #5865F2, #4752C4) !important;
+  border: 1px solid #7289DA !important;
+  color: #FFFFFF !important;
+  font-weight: 700 !important;
+  padding: 7px 16px !important;
+  border-radius: 7px !important;
+  box-shadow: 0 4px 14px rgba(88, 101, 242, 0.35);
+  transition: all 0.15s ease;
+}
+
+.btn-discord-continue:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(88, 101, 242, 0.5);
+}
+
 .btn-save-details {
   background: #059669 !important;
   color: #FFF !important;

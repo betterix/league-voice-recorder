@@ -217,10 +217,7 @@ function toggleAutoscroll(enabled) {
   }
 }
 
-let isDevMode = false;
-
 function toggleDebugPanel(show) {
-  if (!isDevMode) return;
   const panel = document.getElementById("debug-panel");
   if (panel) {
     panel.style.display = show ? "flex" : "none";
@@ -229,7 +226,6 @@ function toggleDebugPanel(show) {
 }
 
 async function updateTelemetryPanel() {
-  if (!isDevMode) return;
   try {
     const telem = await invokeTauri("get_telemetry");
     if (!telem) return;
@@ -500,6 +496,11 @@ async function pollStatus() {
       if (clockEl) clockEl.innerText = "Match Time: --:--";
     }
 
+    // 4b. Discord StreamKit Auth Explanation Popup (waits before Discord dialog appears)
+    if (st.discord_auth_pending && !discordAuthModalDismissed) {
+      showDiscordAuthModal();
+    }
+
     // 5. Update Telemetry & Debug Panel only when Log tab is active & Debug Panel is visible
     const debugPanel = document.getElementById("debug-panel");
     if (currentActiveTab === "log" && debugPanel && debugPanel.style.display !== "none") {
@@ -508,6 +509,26 @@ async function pollStatus() {
   } catch (err) {
     // Ignore polling errors
   }
+}
+
+let discordAuthModalDismissed = false;
+
+function showDiscordAuthModal() {
+  const modal = document.getElementById("modal-discord-auth");
+  if (modal && modal.style.display === "none") {
+    modal.style.display = "flex";
+  }
+}
+
+async function respondDiscordAuth(confirmed) {
+  const modal = document.getElementById("modal-discord-auth");
+  if (modal) modal.style.display = "none";
+  if (!confirmed) {
+    discordAuthModalDismissed = true;
+  }
+  try {
+    await invokeTauri("respond_discord_auth_prompt", { confirmed });
+  } catch (_) {}
 }
 
 function updateVolume(val) {
@@ -1907,6 +1928,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
     setTimeout(() => {
       refreshHealth();
+      pollStatus();
       loadAudioDevices();
       loadRecordings();
       setStatusPollingRate(10000);
@@ -1946,21 +1968,9 @@ window.addEventListener("DOMContentLoaded", () => {
         populateConfigToDom(currentConfig);
       }
 
-      // Fetch dynamic app version and dev mode flag from backend
+      // Fetch dynamic app version from backend
       try {
-        const [ver, devFlag] = await Promise.all([
-          invokeTauri("get_app_version"),
-          invokeTauri("is_dev_mode"),
-        ]);
-        isDevMode = Boolean(devFlag);
-        const debugToggleLbl = document.getElementById("lbl-debug-panel-toggle");
-        if (debugToggleLbl) {
-          debugToggleLbl.style.display = isDevMode ? "" : "none";
-        }
-        if (!isDevMode) {
-          const debugPanel = document.getElementById("debug-panel");
-          if (debugPanel) debugPanel.style.display = "none";
-        }
+        const ver = await invokeTauri("get_app_version");
         if (ver) {
           currentAppVersion = ver;
           LVR_CACHE.set("app_version", ver);
