@@ -3,7 +3,7 @@
 scripts/bump_version.py — Unified Version Bumper for League Voice Recorder
 
 Usage:
-    python scripts/bump_version.py 0.6.1
+    python scripts/bump_version.py 0.6.4
     python scripts/bump_version.py --patch
     python scripts/bump_version.py --minor
     python scripts/bump_version.py --major
@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 CARGO_TOML = ROOT / "Cargo.toml"
+CARGO_LOCK = ROOT / "Cargo.lock"
 TAURI_CONF = ROOT / "tauri.conf.json"
 INSTALLER_NSI = ROOT / "installer.nsi"
 
@@ -45,30 +46,20 @@ def bump_version_str(current: str, part: str) -> str:
     elif part == "--patch":
         return f"{major}.{minor}.{patch + 1}"
     else:
-        # Explicit version string provided
-        parse_semver(part)  # validate
+        parse_semver(part)
         return part.lstrip("vV").strip()
 
 
-def update_cargo_toml(new_ver: str):
-    content = CARGO_TOML.read_text(encoding="utf-8")
-    updated = re.sub(r'^(version\s*=\s*)"[^"]+"', rf'\g<1>"{new_ver}"', content, flags=re.MULTILINE)
-    CARGO_TOML.write_text(updated, encoding="utf-8")
-    print(f"  ✓ Cargo.toml -> {new_ver}")
-
-
-def update_tauri_conf(new_ver: str):
-    content = TAURI_CONF.read_text(encoding="utf-8")
-    updated = re.sub(r'("version"\s*:\s*)"[^"]+"', rf'\g<1>"{new_ver}"', content)
-    TAURI_CONF.write_text(updated, encoding="utf-8")
-    print(f"  ✓ tauri.conf.json -> {new_ver}")
-
-
-def update_installer_nsi(new_ver: str):
-    content = INSTALLER_NSI.read_text(encoding="utf-8")
-    updated = re.sub(r'(!define\s+APP_VERSION\s+)"[^"]+"', rf'\g<1>"{new_ver}"', content)
-    INSTALLER_NSI.write_text(updated, encoding="utf-8")
-    print(f"  ✓ installer.nsi -> {new_ver}")
+def replace_in_file(path: Path, patterns: list[tuple[str, str]], label: str) -> None:
+    if not path.exists():
+        return
+    content = path.read_text(encoding="utf-8")
+    updated = content
+    for pat, repl in patterns:
+        updated = re.sub(pat, repl, updated, flags=re.MULTILINE)
+    if updated != content:
+        path.write_text(updated, encoding="utf-8")
+        print(f"  ✓ {label}")
 
 
 def main():
@@ -83,13 +74,86 @@ def main():
     new_ver = bump_version_str(current_ver, arg)
 
     print(f"🚀 Bumping League Voice Recorder version: {current_ver} -> {new_ver}\n")
-    update_cargo_toml(new_ver)
-    update_tauri_conf(new_ver)
-    update_installer_nsi(new_ver)
+
+    semver_re = r"\d+\.\d+\.\d+"
+
+    replace_in_file(
+        CARGO_TOML,
+        [(r'^(version\s*=\s*)"[^"]+"', rf'\g<1>"{new_ver}"')],
+        f"Cargo.toml -> {new_ver}",
+    )
+    replace_in_file(
+        CARGO_LOCK,
+        [(r'(name\s*=\s*"league-voice-recorder"\r?\nversion\s*=\s*)"[^"]+"', rf'\g<1>"{new_ver}"')],
+        f"Cargo.lock -> {new_ver}",
+    )
+    replace_in_file(
+        TAURI_CONF,
+        [(r'("version"\s*:\s*)"[^"]+"', rf'\g<1>"{new_ver}"')],
+        f"tauri.conf.json -> {new_ver}",
+    )
+    replace_in_file(
+        INSTALLER_NSI,
+        [
+            (r'(!define\s+APP_VERSION\s+)"[^"]+"', rf'\g<1>"{new_ver}"'),
+            (rf'(\(v){semver_re}(\))', rf'\g<1>{new_ver}\g<2>'),
+        ],
+        f"installer.nsi -> {new_ver}",
+    )
+    replace_in_file(
+        ROOT / "scripts" / "build_exe.bat",
+        [(rf'LeagueVoiceRecorder_{semver_re}_x64-setup\.exe', f'LeagueVoiceRecorder_{new_ver}_x64-setup.exe')],
+        f"scripts/build_exe.bat -> {new_ver}",
+    )
+    replace_in_file(
+        ROOT / "AGENTS.md",
+        [(rf'LeagueVoiceRecorder_{semver_re}_x64-setup\.exe', f'LeagueVoiceRecorder_{new_ver}_x64-setup.exe')],
+        f"AGENTS.md -> {new_ver}",
+    )
+    replace_in_file(
+        ROOT / "README.md",
+        [(rf'LeagueVoiceRecorder_{semver_re}_x64-setup\.exe', f'LeagueVoiceRecorder_{new_ver}_x64-setup.exe')],
+        f"README.md -> {new_ver}",
+    )
+    replace_in_file(
+        ROOT / "SECURITY.md",
+        [(rf'(`< ){semver_re}(`)', rf'\g<1>{new_ver}\g<2>')],
+        f"SECURITY.md -> {new_ver}",
+    )
+    replace_in_file(
+        ROOT / "ui" / "app.js",
+        [(r'(LVR_CACHE\.get\("app_version",\s*)"[^"]+"(\))', rf'\g<1>"{new_ver}"\g<2>')],
+        f"ui/app.js -> {new_ver}",
+    )
+    replace_in_file(
+        ROOT / "ui" / "index.html",
+        [
+            (rf'(League Voice Recorder & Replay Synchronizer v){semver_re}', rf'\g<1>{new_ver}'),
+            (rf'(New Version Available: v){semver_re}', rf'\g<1>{new_ver}'),
+            (rf'(id="dbg-app-version">v){semver_re}', rf'\g<1>{new_ver}'),
+            (rf'(id="settings-app-version"[^>]*>v){semver_re}', rf'\g<1>{new_ver}'),
+        ],
+        f"ui/index.html -> {new_ver}",
+    )
+
+    for web_file in [
+        ROOT / "web" / "README.md",
+        ROOT / "web" / "css" / "style.css",
+        ROOT / "web" / "index.html",
+        ROOT / "web" / "js" / "app.js",
+    ]:
+        replace_in_file(
+            web_file,
+            [
+                (rf'LeagueVoiceRecorder_{semver_re}_x64-setup\.exe', f'LeagueVoiceRecorder_{new_ver}_x64-setup.exe'),
+                (rf'(release-v|v){semver_re}', rf'\g<1>{new_ver}'),
+            ],
+            f"{web_file.relative_to(ROOT)} -> {new_ver}",
+        )
 
     print(f"\n✅ All unified version definitions updated to v{new_ver}!")
-    print(f"\nNext steps to commit and tag:")
-    print(f"  git commit -am \"chore(release): bump version to {new_ver}\"")
+    print("\nNext steps to commit and tag:")
+    print(f'  git commit -am "chore(release): bump version to {new_ver}"')
     print(f"  git tag v{new_ver}")
 
 
