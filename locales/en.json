@@ -288,5 +288,26 @@
         "ram_usage": "Process RAM (RSS):",
         "threads": "Active Threads:",
         "lcu_phase": "LCU Phase:"
+    },
+    "onboarding": {
+        "step_badge": "Step {current} of {total}",
+        "skip": "Skip Tour",
+        "back": "← Back",
+        "next": "Next →",
+        "start": "Start Tour →",
+        "finish": "Finish ✓",
+        "replay_btn": "🎓 Walkthrough",
+        "s1_title": "👋 Welcome to League Voice Recorder!",
+        "s1_body": "This app automatically records your Discord team comms during League matches and syncs them to your .rofl replays. Let's take a quick 30-second tour of the essentials.",
+        "s2_title": "🟢 System Health at a Glance",
+        "s2_body": "Check here to see if Discord and the League Client are detected. If Discord asks you to approve 'Discord StreamKit Overlay', that's us syncing your mute button so we never record you while muted.",
+        "s3_title": "🎙️ Hands-Free Voice Recording",
+        "s3_body": "Recording starts automatically when you enter Champ Select or a match — or click here anytime. It captures only Discord + your mic (zero game or browser sound) and aligns everything to 00:00.",
+        "s4_title": "🎬 Automatic Replay Sync",
+        "s4_body": "Open any .rofl replay in League and your team's voice recording will play in sync — even when you pause, scrub the timeline, or change speed (1x–8x). Make sure the Replay API pill here is green!",
+        "s5_title": "📁 Your Saved Matches",
+        "s5_body": "All finished matches are saved here as <GameID>.mp3. Click Play to listen with the built-in voice player, add team tags & notes, or sync with your team's cloud server.",
+        "s6_title": "⚙️ One-Time Check (Auto-Saved)",
+        "s6_body": "Pick your Microphone, make sure Enable Replay API is enabled (1-click fix if needed), and customize the Floating In-Game HUD. Every change saves automatically — you're ready to play!"
     }
 }

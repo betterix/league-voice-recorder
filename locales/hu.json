@@ -288,5 +288,26 @@
         "ram_usage": "Folyamat RAM (RSS):",
         "threads": "Aktív szálak:",
         "lcu_phase": "LCU Fázis:"
+    },
+    "onboarding": {
+        "step_badge": "{current} / {total}. lépés",
+        "skip": "Kihagyás",
+        "back": "← Vissza",
+        "next": "Tovább →",
+        "start": "Bemutató indítása →",
+        "finish": "Kész ✓",
+        "replay_btn": "🎓 Bemutató",
+        "s1_title": "👋 Üdv a League Voice Recorderben!",
+        "s1_body": "Az app automatikusan rögzíti a Discord csapatbeszélgetést a League meccsek alatt, és szinkronizálja a .rofl replay-ekkel. Nézzük meg 30 másodperc alatt a legfontosabbakat!",
+        "s2_title": "🟢 Rendszerállapot egy pillantásra",
+        "s2_body": "Itt látod, hogy a Discord és a League kliens fut-e. Ha a Discord rákérdez a 'Discord StreamKit Overlay' engedélyére, az mi vagyunk — így látjuk, ha némítva vagy, és nem veszünk fel olyankor.",
+        "s3_title": "🎙️ Automata hangfelvétel",
+        "s3_body": "A felvétel automatikusan indul Champ Selectnél vagy meccs elején — de bármikor elindíthatod itt is. Csak a Discordot és a mikrofonodat rögzíti (játék- és böngészőhang nélkül), 00:00-hoz igazítva.",
+        "s4_title": "🎬 Automata Replay Szinkron",
+        "s4_body": "Nyiss meg bármilyen .rofl replay-t a League-ben, és a hang szinkronban indul — még szünet, tekerés vagy 1x–8x sebességváltás közben is. Figyelj rá, hogy a Replay API jelző zöld legyen!",
+        "s5_title": "📁 Mentett felvételeid",
+        "s5_body": "Minden lejátszott meccs itt jelenik meg <GameID>.mp3 néven. A Play gombbal visszahallgathatod a beépített lejátszóval, adhatsz hozzá csapatnevet és jegyzetet, vagy feltöltheted felhőbe.",
+        "s6_title": "⚙️ Gyors beállítás (Automatikus mentés)",
+        "s6_body": "Válaszd ki a mikrofonodat, kapcsold be az Enable Replay API-t (1 kattintás), és szabd testre a lebegő in-game HUD-ot. Minden módosítás automatikusan mentődik — jó játékot!"
     }
 }

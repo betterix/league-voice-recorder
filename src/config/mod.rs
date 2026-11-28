@@ -56,6 +56,8 @@ pub struct AppConfig {
     pub remote_api_key: String,
     #[serde(default)]
     pub discord_ipc_token: String,
+    #[serde(default = "default_false")]
+    pub onboarding_completed: bool,
 }
 
 fn default_target_pid() -> i32 { -1 }
@@ -105,6 +107,7 @@ impl Default for AppConfig {
             remote_api_key_encrypted: String::new(),
             remote_api_key: String::new(),
             discord_ipc_token: String::new(),
+            onboarding_completed: false,
         }
     }
 }
