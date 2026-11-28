@@ -632,45 +632,117 @@ fn open_recordings_folder() {
     }
 }
 
+#[derive(Serialize, Clone, Debug, Default)]
+struct PlaybackStateDto {
+    active: bool,
+    paused: bool,
+    finished: bool,
+    position_secs: f64,
+    duration_secs: f64,
+}
+
 #[tauri::command]
-fn play_recording(filename: String, state: tauri::State<'_, Arc<AppState>>) {
-    if let Ok(cfg) = AppConfig::load() {
-        let path = cfg.record_folder.join(&filename);
-        if path.exists() {
-            state.log(&format!("▶ Playing scrimmage audio: {}", filename));
-            let player_lock = state.current_player.clone();
-            let vol = *state.replay_volume.lock().unwrap();
+fn play_recording(filename: String, state: tauri::State<'_, Arc<AppState>>) -> Result<PlaybackStateDto, String> {
+    let cfg = AppConfig::load().map_err(|e| e.to_string())?;
+    let path = cfg.record_folder.join(&filename);
+    if !path.exists() {
+        let msg = format!("Recording file not found on disk: {}", filename);
+        state.log(&format!("⚠️ {}", msg));
+        return Err(msg);
+    }
 
-            // Stop any existing playback first
-            if let Ok(mut lk) = player_lock.lock() {
-                if let Some(ref p) = *lk {
-                    p.stop();
-                }
-                *lk = None;
-            }
+    state.log(&format!("▶ Playing scrimmage audio: {}", filename));
+    let player_lock = state.current_player.clone();
+    let vol = *state.replay_volume.lock().unwrap();
 
-            match RodioPlayer::try_new() {
-                Ok(mut player) => {
-                    player.set_volume(vol);
-                    match player.load_file(&path) {
-                        Ok(_) => {
-                            player.play();
-                            if let Ok(mut lk) = player_lock.lock() {
-                                *lk = Some(player);
-                            }
-                        }
-                        Err(e) => {
-                            state.log(&format!("⚠️ Failed to decode audio {}: {}", filename, e));
-                        }
-                    }
-                }
-                Err(e) => {
-                    state.log(&format!("⚠️ Failed to initialize audio output device: {}", e));
-                }
-            }
-        } else {
-            state.log(&format!("⚠️ Recording file not found on disk: {}", filename));
+    if let Ok(mut lk) = player_lock.lock() {
+        if let Some(ref p) = *lk {
+            p.stop();
         }
+        *lk = None;
+    }
+
+    let mut player = RodioPlayer::try_new().map_err(|e| {
+        let msg = format!("Failed to initialize audio output device: {}", e);
+        state.log(&format!("⚠️ {}", msg));
+        msg
+    })?;
+    player.set_volume(vol);
+    player.load_file(&path).map_err(|e| {
+        let msg = format!("Failed to decode audio {}: {}", filename, e);
+        state.log(&format!("⚠️ {}", msg));
+        msg
+    })?;
+
+    let duration_secs = player.total_duration().map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    player.play();
+
+    if let Ok(mut lk) = player_lock.lock() {
+        *lk = Some(player);
+    }
+
+    Ok(PlaybackStateDto {
+        active: true,
+        paused: false,
+        finished: false,
+        position_secs: 0.0,
+        duration_secs,
+    })
+}
+
+#[tauri::command]
+fn get_playback_state(state: tauri::State<'_, Arc<AppState>>) -> PlaybackStateDto {
+    if let Ok(lk) = state.current_player.lock() {
+        if let Some(ref p) = *lk {
+            let dur = p.total_duration().map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            let pos = p.get_pos().as_secs_f64().min(if dur > 0.0 { dur } else { f64::MAX });
+            return PlaybackStateDto {
+                active: true,
+                paused: p.is_paused(),
+                finished: p.is_empty(),
+                position_secs: pos,
+                duration_secs: dur,
+            };
+        }
+    }
+    PlaybackStateDto::default()
+}
+
+#[tauri::command]
+fn toggle_playback_pause(state: tauri::State<'_, Arc<AppState>>) -> Result<bool, String> {
+    if let Ok(lk) = state.current_player.lock() {
+        if let Some(ref p) = *lk {
+            if p.is_paused() {
+                p.play();
+                return Ok(false);
+            } else {
+                p.pause();
+                return Ok(true);
+            }
+        }
+    }
+    Err("No active recording playback".to_string())
+}
+
+#[tauri::command]
+fn seek_playback(position_secs: f64, state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
+    if let Ok(mut lk) = state.current_player.lock() {
+        if let Some(ref mut p) = *lk {
+            p.seek(std::time::Duration::from_secs_f64(position_secs.max(0.0)))
+                .map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+    }
+    Err("No active recording playback".to_string())
+}
+
+#[tauri::command]
+fn stop_playback(state: tauri::State<'_, Arc<AppState>>) {
+    if let Ok(mut lk) = state.current_player.lock() {
+        if let Some(ref p) = *lk {
+            p.stop();
+        }
+        *lk = None;
     }
 }
 
@@ -1137,7 +1209,6 @@ fn is_league_foreground() -> bool {
         fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> isize;
         fn QueryFullProcessImageNameW(hProcess: isize, dwFlags: u32, lpExeName: *mut u16, lpdwSize: *mut u32) -> i32;
         fn CloseHandle(hObject: isize) -> i32;
-        fn GetWindowTextW(hWnd: isize, lpString: *mut u16, nMaxCount: i32) -> i32;
         fn GetAncestor(hwnd: isize, gaFlags: u32) -> isize;
     }
     let hwnd = unsafe { GetForegroundWindow() };
@@ -1173,22 +1244,9 @@ fn is_league_foreground() -> bool {
         unsafe { CloseHandle(h_proc) };
         if success != 0 && size > 0 {
             let path_os = String::from_utf16_lossy(&buf[..size as usize]).to_lowercase();
-            if path_os.ends_with("msedgewebview2.exe") || path_os.ends_with("leaguevoicerecorder.exe") {
-                return false;
-            }
-            if path_os.ends_with("league of legends.exe") {
-                return true;
-            }
-        }
-    }
-
-    // Fallback: check window title (for League match window)
-    let mut title_buf = [0u16; 256];
-    let len = unsafe { GetWindowTextW(hwnd, title_buf.as_mut_ptr(), 256) };
-    if len > 0 {
-        let title = String::from_utf16_lossy(&title_buf[..len as usize]).to_lowercase();
-        if title.starts_with("league of legends") && !title.contains("recorder") && !title.contains("overlay") {
-            return true;
+            // Only show the overlay when the actual League game engine (`League of Legends.exe`)
+            // is focused — never for the League Client (`LeagueClientUx.exe` / `LeagueClient.exe`).
+            return path_os.ends_with("league of legends.exe");
         }
     }
 
@@ -2529,6 +2587,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             save_recording_metadata,
             open_recordings_folder,
             play_recording,
+            get_playback_state,
+            toggle_playback_pause,
+            seek_playback,
+            stop_playback,
             delete_recording,
             get_audio_devices,
             get_config,

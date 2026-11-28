@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player};
+use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
 pub struct RodioPlayer {
     sink_handle: MixerDeviceSink,
@@ -9,6 +9,7 @@ pub struct RodioPlayer {
     volume: f32,
     speed: f32,
     current_path: Option<PathBuf>,
+    total_duration: Option<Duration>,
 }
 
 impl RodioPlayer {
@@ -23,12 +24,22 @@ impl RodioPlayer {
             volume: 1.0,
             speed: 1.0,
             current_path: None,
+            total_duration: None,
         })
     }
 
     pub fn load_file(&mut self, path: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let file = File::open(path)?;
+        let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
         let source = Decoder::try_from(file)?;
+        self.total_duration = source.total_duration().or_else(|| {
+            if file_len > 0 {
+                // Fallback estimate for 160 kbps CBR MP3 (20,000 bytes/sec)
+                Some(Duration::from_secs_f64(file_len as f64 / 20_000.0))
+            } else {
+                None
+            }
+        });
 
         self.player.stop();
         self.current_path = Some(path.to_path_buf());
@@ -38,6 +49,14 @@ impl RodioPlayer {
         self.player.append(source);
         self.player.pause();
         Ok(())
+    }
+
+    pub fn total_duration(&self) -> Option<Duration> {
+        self.total_duration
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.player.empty()
     }
 
     pub fn play(&self) {
