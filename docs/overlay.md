@@ -53,7 +53,7 @@ Provides intuitive playback feedback and volume adjustments when reviewing `.rof
 
 ## 3. Anti-Bleed Window Focus Guard
 
-To prevent the overlay from interfering with normal desktop use (browsing, Discord chat, champion select, or lobby):
+To prevent the overlay from interfering with normal desktop use (browsing, Discord chat, champion select, or League Client lobby), `is_league_foreground()` strictly verifies the foreground process executable path ends with `league of legends.exe` (never `LeagueClientUx.exe` / `LeagueClient.exe`):
 
 ```mermaid
 flowchart TD

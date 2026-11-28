@@ -154,10 +154,31 @@ Opens the local recordings directory in Windows File Explorer.
 - **Return**: `Result<(), String>`
 
 ### `play_recording`
-Launches the selected recording in the system default or configured media player.
+Starts in-app Rodio playback for the selected scrim recording and returns initial playback state for the Scrim Voice Player modal.
 - **Parameters**:
-  - `game_id`: `String`
+  - `filename`: `String`
+- **Return**: `Result<PlaybackStateDto, String>`
+
+### `get_playback_state`
+Returns the current playback position, total duration, pause state, and completion state for the in-app Scrim Voice Player.
+- **Parameters**: None
+- **Return**: `PlaybackStateDto`
+
+### `toggle_playback_pause`
+Toggles play/pause on the active in-app recording playback.
+- **Parameters**: None
+- **Return**: `Result<bool, String>` (`true` if paused, `false` if playing)
+
+### `seek_playback`
+Seeks the active in-app recording playback to a specific timestamp in seconds.
+- **Parameters**:
+  - `position_secs`: `f64`
 - **Return**: `Result<(), String>`
+
+### `stop_playback`
+Stops and releases the active in-app recording playback sink.
+- **Parameters**: None
+- **Return**: `()`
 
 ### `delete_recording`
 Permanently deletes a scrimmage recording file from disk.

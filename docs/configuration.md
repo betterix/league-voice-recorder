@@ -58,6 +58,7 @@ League Voice Recorder stores all settings, device preferences, and cloud credent
 | `language` | `String` | `"en"` | Interface language code (e.g. `"en"`, `"hu"`). |
 | `remote_api_url` | `String` | `""` | Backend server URL for team scrim cloud synchronization. |
 | `remote_api_key_encrypted` | `String` | `""` | Base64 Windows DPAPI-encrypted API authorization key. |
+| `onboarding_completed` | `Boolean` | `false` | Tracks whether the first-run beginner spotlight walkthrough has been completed or skipped. |
 | `hud_opacity` | `Float` | `0.85` | Global composite opacity for the floating in-game HUD overlay (0.40–1.00). |
 | `hud_locked` | `Boolean`| `false` | When true, enables click-through mode (`WS_EX_TRANSPARENT`). |
 | `hud_x`, `hud_y` | `Integer` | `100, 100` | Saved screen coordinate offsets for the floating HUD window. |

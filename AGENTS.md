@@ -82,8 +82,8 @@ league-voice-recorder/
 │       └── mod.rs           # Zero-overhead embedded JSON translations (English & Hungarian)
 │
 ├── ui/                      # Tauri Frontend Webview Layer
-│   ├── index.html           # Desktop application interface
-│   ├── style.css            # Hextech Dark esports design system
+│   ├── index.html           # Desktop application interface, voice player modal & onboarding tour
+│   ├── style.css            # Hextech Dark/Light esports design system & spotlight walkthrough
 │   ├── app.js               # Reactive state bindings, event listeners, Tauri IPC calls
 │   └── overlay.html         # Borderless floating HUD with GradeX waveform canvas
 │
@@ -105,9 +105,6 @@ league-voice-recorder/
 │   ├── icon.ico             # Windows multi-resolution icon
 │   ├── icon.png             # UI branding logo
 │   └── icon.svg             # Scalable vector logo
-│
-├── tests/                   # Automated Rust Integration & Unit Tests
-│   └── engine_tests.rs      # Audio timeline & alignment verification
 │
 ├── .github/                 # GitHub CI/CD & Security Workflows
 │   ├── workflows/
