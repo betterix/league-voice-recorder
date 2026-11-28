@@ -82,6 +82,7 @@ In tournament and scrim environments, games frequently pause (`/pause`):
 ## 5. Discord Local IPC Mute & Deafen Tracking
 
 - Connects to Discord's local Named Pipe (`\\.\pipe\discord-ipc-*`).
+- **Pre-Authorization User Notice**: Before requesting the one-time `AUTHORIZE` prompt (which Discord displays as `"Discord StreamKit Overlay"` for `rpc` / `rpc.voice.read` local access), the IPC watcher pauses and displays an in-app **Connect Discord Mute Sync** modal explaining that League Voice Recorder is requesting read-only mute/deafen status. Discord's authorization popup only opens once the user clicks **Continue to Discord**.
 - Subscribes to `VOICE_SETTINGS_UPDATE` events.
 - When the user mutes or deafens in Discord:
   - Suppresses the microphone stream by feeding synchronized zero bytes (`0i16`).

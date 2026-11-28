@@ -60,7 +60,7 @@ league-voice-recorder/
 │   │   └── lockfile.rs      # LCU lockfile parser & lol-gameflow Game ID query
 │   │
 │   ├── discord_ipc/         # Discord Local IPC
-│   │   └── mod.rs           # Named pipe client (\\.\pipe\discord-ipc-*) for live mute/deafen sync
+│   │   └── mod.rs           # Named pipe client (\\.\pipe\discord-ipc-*) with pre-auth UI prompt & mute/deafen sync
 │   │
 │   ├── cloud_sync/          # Scrim Cloud Synchronization
 │   │   └── mod.rs           # REST client for league-voice-recorder-backend with DPAPI & RBAC

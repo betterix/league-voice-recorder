@@ -79,6 +79,17 @@ Returns live status diagnostics for all core subsystems.
   - `audio_engine_ready`: `bool`
   - `lcu_connected`: `bool`
 
+### `respond_discord_auth_prompt`
+Confirms or defers the in-app Discord mute-sync authorization notice before sending `AUTHORIZE` over `discord-ipc-*`.
+- **Parameters**:
+  - `confirmed`: `bool` (`true` to proceed with Discord's authorization prompt, `false` to defer)
+- **Return**: `()`
+
+### `is_dev_mode`
+Returns whether the application was compiled in development mode (`cfg!(debug_assertions)`), used to gate the Telemetry & Debug Panel.
+- **Parameters**: None
+- **Return**: `bool`
+
 ---
 
 ## 4. Floating HUD Commands
