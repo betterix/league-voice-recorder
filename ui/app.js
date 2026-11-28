@@ -496,8 +496,14 @@ async function pollStatus() {
       if (clockEl) clockEl.innerText = "Match Time: --:--";
     }
 
-    // 4b. Discord StreamKit Auth Explanation Popup (waits before Discord dialog appears)
-    if (st.discord_auth_pending && !discordAuthModalDismissed) {
+    // 4b. Discord StreamKit Auth Explanation Popup (only after onboarding is completed)
+    if (
+      st.discord_auth_pending &&
+      !discordAuthModalDismissed &&
+      !onboardingActive &&
+      currentConfig &&
+      currentConfig.onboarding_completed
+    ) {
       showDiscordAuthModal();
     }
 
@@ -631,6 +637,7 @@ async function performSaveSettings() {
     remote_api_key: effectiveKey,
     remote_api_key_encrypted: (effectiveKey === "__CLEAR__") ? "" : ((currentConfig && currentConfig.remote_api_key_encrypted) ? currentConfig.remote_api_key_encrypted : ""),
     discord_ipc_token: (currentConfig && currentConfig.discord_ipc_token) ? currentConfig.discord_ipc_token : "",
+    onboarding_completed: Boolean(currentConfig && currentConfig.onboarding_completed),
     target_audio_pid: -1,
     target_audio_name: "Discord",
     mic_device_index: -1,
@@ -1083,9 +1090,322 @@ async function saveDetailsFromModal(andUpload = false) {
   }
 }
 
-async function playRecording(filename) {
-  await invokeTauri("play_recording", { filename });
+let vpPollTimer = null;
+let vpIsDraggingSeek = false;
+let vpDurationSecs = 0;
+
+function formatMmSs(secs) {
+  const s = Math.max(0, Math.floor(Number(secs) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
 }
+
+async function playRecording(filename) {
+  const rec = currentRecordings.find(r => r.filename === filename) || { filename, game_id: filename.replace(/\.mp3$/i, "") };
+  const modal = document.getElementById("modal-voice-player");
+  const titleEl = document.getElementById("vp-title");
+  const subEl = document.getElementById("vp-subtitle");
+  const chipsEl = document.getElementById("vp-meta-chips");
+  const notesEl = document.getElementById("vp-meta-notes");
+  const seekEl = document.getElementById("vp-seek-slider");
+  const curEl = document.getElementById("vp-time-current");
+  const totEl = document.getElementById("vp-time-total");
+  const toggleBtn = document.getElementById("vp-btn-toggle");
+  const volSlider = document.getElementById("vp-vol-slider");
+  const volLabel = document.getElementById("vp-vol-label");
+
+  if (titleEl) titleEl.innerText = `🎵 ${rec.filename}`;
+  if (subEl) subEl.innerText = `Game ID: ${rec.game_id || rec.filename.replace(/\.mp3$/i, "")}`;
+
+  if (chipsEl) {
+    const chips = [];
+    if (rec.team_tag) chips.push(`VS ${rec.team_tag}`);
+    if (rec.game_patch) chips.push(`Patch ${rec.game_patch}`);
+    if (rec.recorded_at || rec.date_str) chips.push(`📅 ${rec.recorded_at || rec.date_str}`);
+    if (rec.size_str) chips.push(`💾 ${rec.size_str}`);
+    chipsEl.innerHTML = chips.map(c => `<span class="vp-chip">${escapeHtml(c)}</span>`).join("");
+  }
+
+  if (notesEl) {
+    if (rec.notes && rec.notes.trim()) {
+      notesEl.innerText = rec.notes.trim();
+      notesEl.style.display = "block";
+    } else {
+      notesEl.style.display = "none";
+    }
+  }
+
+  const currentVol = document.getElementById("quick-vol")?.value ?? (currentConfig?.replay_volume ?? 80);
+  if (volSlider) volSlider.value = currentVol;
+  if (volLabel) volLabel.innerText = `${currentVol}%`;
+
+  try {
+    const st = await invokeTauri("play_recording", { filename });
+    vpDurationSecs = st?.duration_secs || 0;
+    if (seekEl) {
+      seekEl.min = 0;
+      seekEl.max = vpDurationSecs > 0 ? vpDurationSecs : 100;
+      seekEl.value = 0;
+      seekEl.oninput = () => {
+        vpIsDraggingSeek = true;
+        if (curEl) curEl.innerText = formatMmSs(seekEl.value);
+      };
+      seekEl.onchange = async () => {
+        const target = parseFloat(seekEl.value) || 0;
+        try {
+          await invokeTauri("seek_playback", { positionSecs: target });
+        } catch (_) {}
+        vpIsDraggingSeek = false;
+      };
+    }
+    if (curEl) curEl.innerText = "00:00";
+    if (totEl) totEl.innerText = formatMmSs(vpDurationSecs);
+    if (toggleBtn) toggleBtn.innerText = "⏸ Pause";
+    if (modal) modal.style.display = "flex";
+
+    if (vpPollTimer) clearInterval(vpPollTimer);
+    vpPollTimer = setInterval(pollVoicePlayerState, 200);
+  } catch (err) {
+    appendLog(`⚠️ Playback error: ${err}`);
+  }
+}
+
+async function pollVoicePlayerState() {
+  try {
+    const st = await invokeTauri("get_playback_state");
+    if (!st || !st.active) return;
+
+    if (st.duration_secs > 0) vpDurationSecs = st.duration_secs;
+    const seekEl = document.getElementById("vp-seek-slider");
+    const curEl = document.getElementById("vp-time-current");
+    const totEl = document.getElementById("vp-time-total");
+    const toggleBtn = document.getElementById("vp-btn-toggle");
+
+    if (!vpIsDraggingSeek && seekEl) {
+      if (vpDurationSecs > 0) seekEl.max = vpDurationSecs;
+      seekEl.value = st.finished ? vpDurationSecs : st.position_secs;
+    }
+    if (!vpIsDraggingSeek && curEl) {
+      curEl.innerText = formatMmSs(st.finished ? vpDurationSecs : st.position_secs);
+    }
+    if (totEl) totEl.innerText = formatMmSs(vpDurationSecs);
+    if (toggleBtn) toggleBtn.innerText = (st.paused || st.finished) ? "▶ Play" : "⏸ Pause";
+  } catch (_) {}
+}
+
+async function toggleVoicePlayerPause() {
+  try {
+    const st = await invokeTauri("get_playback_state");
+    if (st && st.finished) {
+      await invokeTauri("seek_playback", { positionSecs: 0 });
+    }
+    const paused = await invokeTauri("toggle_playback_pause");
+    const toggleBtn = document.getElementById("vp-btn-toggle");
+    if (toggleBtn) toggleBtn.innerText = paused ? "▶ Play" : "⏸ Pause";
+  } catch (_) {}
+}
+
+async function onVoicePlayerVolumeInput(val) {
+  const v = parseInt(val, 10);
+  const volLabel = document.getElementById("vp-vol-label");
+  if (volLabel) volLabel.innerText = `${v}%`;
+  try {
+    await invokeTauri("set_replay_volume", { volume: v });
+  } catch (_) {}
+}
+
+async function closeVoicePlayerModal() {
+  if (vpPollTimer) {
+    clearInterval(vpPollTimer);
+    vpPollTimer = null;
+  }
+  vpIsDraggingSeek = false;
+  const modal = document.getElementById("modal-voice-player");
+  if (modal) modal.style.display = "none";
+  try {
+    await invokeTauri("stop_playback");
+  } catch (_) {}
+}
+
+// -------------------------------------------------------------
+// BEGINNER ONBOARDING SPOTLIGHT WALKTHROUGH
+// -------------------------------------------------------------
+const ONBOARDING_STEPS = [
+  { tab: "log", selector: null, titleKey: "onboarding.s1_title", bodyKey: "onboarding.s1_body" },
+  { tab: "log", selector: ".health-ribbon", titleKey: "onboarding.s2_title", bodyKey: "onboarding.s2_body" },
+  { tab: "log", selector: ".rec-card", titleKey: "onboarding.s3_title", bodyKey: "onboarding.s3_body" },
+  { tab: "log", selector: ".rep-card", titleKey: "onboarding.s4_title", bodyKey: "onboarding.s4_body" },
+  { tab: "recordings", selector: "#tab-btn-recordings", titleKey: "onboarding.s5_title", bodyKey: "onboarding.s5_body" },
+  { tab: "settings", selector: "#cfg-mic", titleKey: "onboarding.s6_title", bodyKey: "onboarding.s6_body" },
+];
+
+let onboardingStepIdx = 0;
+let onboardingActive = false;
+
+function startOnboardingTour(force = false) {
+  if (!force && currentConfig && currentConfig.onboarding_completed) return;
+  const overlay = document.getElementById("onboarding-overlay");
+  if (!overlay) return;
+
+  onboardingStepIdx = 0;
+  onboardingActive = true;
+  overlay.classList.remove("closing");
+  overlay.style.display = "block";
+  requestAnimationFrame(() => overlay.classList.add("active"));
+  renderOnboardingStep();
+}
+
+function renderOnboardingStep() {
+  const step = ONBOARDING_STEPS[onboardingStepIdx];
+  if (!step) return;
+
+  if (step.tab && currentActiveTab !== step.tab) {
+    switchTab(step.tab);
+  }
+
+  const total = ONBOARDING_STEPS.length;
+  const badgeEl = document.getElementById("onboarding-step-badge");
+  const titleEl = document.getElementById("onboarding-title");
+  const bodyEl = document.getElementById("onboarding-body");
+  const skipEl = document.getElementById("onboarding-btn-skip");
+  const backEl = document.getElementById("onboarding-btn-back");
+  const nextEl = document.getElementById("onboarding-btn-next");
+  const dotsEl = document.getElementById("onboarding-dots");
+
+  if (badgeEl) badgeEl.innerText = t("onboarding.step_badge", { current: onboardingStepIdx + 1, total });
+  if (titleEl) titleEl.innerText = t(step.titleKey);
+  if (bodyEl) bodyEl.innerText = t(step.bodyKey);
+  if (skipEl) skipEl.innerText = t("onboarding.skip");
+  if (backEl) {
+    backEl.innerText = t("onboarding.back");
+    backEl.style.display = onboardingStepIdx === 0 ? "none" : "inline-flex";
+  }
+  if (nextEl) {
+    if (onboardingStepIdx === 0) {
+      nextEl.innerText = t("onboarding.start");
+    } else if (onboardingStepIdx === total - 1) {
+      nextEl.innerText = t("onboarding.finish");
+    } else {
+      nextEl.innerText = t("onboarding.next");
+    }
+  }
+  if (dotsEl) {
+    dotsEl.innerHTML = ONBOARDING_STEPS.map((_, i) =>
+      `<span class="onboarding-dot${i === onboardingStepIdx ? " active" : ""}"></span>`
+    ).join("");
+  }
+
+  requestAnimationFrame(positionOnboardingSpotlight);
+}
+
+function positionOnboardingSpotlight() {
+  if (!onboardingActive) return;
+  const step = ONBOARDING_STEPS[onboardingStepIdx];
+  const spotlight = document.getElementById("onboarding-spotlight");
+  const card = document.getElementById("onboarding-card");
+  if (!spotlight || !card || !step) return;
+
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const target = step.selector ? document.querySelector(step.selector) : null;
+
+  if (!target) {
+    // Centered welcome step with full backdrop dim
+    spotlight.style.opacity = "0";
+    spotlight.style.top = `${vh / 2}px`;
+    spotlight.style.left = `${vw / 2}px`;
+    spotlight.style.width = "0px";
+    spotlight.style.height = "0px";
+
+    const cw = card.offsetWidth || 380;
+    const ch = card.offsetHeight || 220;
+    card.style.top = `${Math.max(16, (vh - ch) / 2)}px`;
+    card.style.left = `${Math.max(16, (vw - cw) / 2)}px`;
+    return;
+  }
+
+  target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  const rect = target.getBoundingClientRect();
+  const pad = 8;
+  const sTop = Math.max(6, rect.top - pad);
+  const sLeft = Math.max(6, rect.left - pad);
+  const sWidth = Math.min(vw - 12, rect.width + pad * 2);
+  const sHeight = Math.min(vh - 12, rect.height + pad * 2);
+
+  spotlight.style.opacity = "1";
+  spotlight.style.top = `${sTop}px`;
+  spotlight.style.left = `${sLeft}px`;
+  spotlight.style.width = `${sWidth}px`;
+  spotlight.style.height = `${sHeight}px`;
+
+  const cw = card.offsetWidth || 380;
+  const ch = card.offsetHeight || 220;
+  const gap = 14;
+
+  let cTop = sTop + sHeight + gap;
+  if (cTop + ch > vh - 16) {
+    cTop = Math.max(16, sTop - ch - gap);
+  }
+  let cLeft = sLeft;
+  if (cLeft + cw > vw - 16) {
+    cLeft = Math.max(16, vw - cw - 16);
+  }
+
+  card.style.top = `${cTop}px`;
+  card.style.left = `${cLeft}px`;
+}
+
+function nextOnboardingStep() {
+  if (onboardingStepIdx < ONBOARDING_STEPS.length - 1) {
+    onboardingStepIdx += 1;
+    renderOnboardingStep();
+  } else {
+    completeOnboardingTour();
+  }
+}
+
+function prevOnboardingStep() {
+  if (onboardingStepIdx > 0) {
+    onboardingStepIdx -= 1;
+    renderOnboardingStep();
+  }
+}
+
+async function completeOnboardingTour() {
+  const overlay = document.getElementById("onboarding-overlay");
+  onboardingActive = false;
+  if (overlay) {
+    overlay.classList.remove("active");
+    overlay.classList.add("closing");
+    setTimeout(() => {
+      overlay.style.display = "none";
+      overlay.classList.remove("closing");
+    }, 220);
+  }
+
+  if (currentConfig) {
+    currentConfig.onboarding_completed = true;
+    LVR_CACHE.set("config", currentConfig);
+    try {
+      await invokeTauri("save_config", { config: currentConfig });
+    } catch (_) {}
+  }
+
+  // Trigger status poll so Discord IPC auth modal can appear now that onboarding is done
+  setTimeout(() => pollStatus(), 250);
+}
+
+window.addEventListener("resize", () => {
+  if (onboardingActive) positionOnboardingSpotlight();
+});
+
+window.addEventListener("keydown", (e) => {
+  if (!onboardingActive) return;
+  if (e.key === "Escape") completeOnboardingTour();
+  else if (e.key === "ArrowRight") nextOnboardingStep();
+  else if (e.key === "ArrowLeft") prevOnboardingStep();
+});
 
 async function deleteRecording(filename) {
   const cleanFn = String(filename || "").trim();
@@ -1983,6 +2303,10 @@ window.addEventListener("DOMContentLoaded", () => {
 
       await loadTranslations(currentLanguage);
       applyTranslations();
+
+      if (cfg && cfg.onboarding_completed === false) {
+        setTimeout(() => startOnboardingTour(false), 450);
+      }
     } catch (e) {}
   })();
 

@@ -421,6 +421,7 @@
             <div style="display: flex; align-items: center; gap: 12px;">
               <span id="settings-app-version" style="font-size: 12px; font-weight: bold; color: var(--text-muted);">v0.6.3</span>
               <button class="btn-small" onclick="checkForUpdates()">Check for Updates</button>
+              <button class="btn-small" onclick="startOnboardingTour(true)" data-i18n="onboarding.replay_btn">🎓 Walkthrough</button>
             </div>
             <span></span>
           </div>
@@ -535,6 +536,67 @@
       <div class="modal-footer" style="padding-top: 14px;">
         <button class="btn-small btn-discord-later" onclick="respondDiscordAuth(false)">Later</button>
         <button class="btn-small btn-discord-continue" onclick="respondDiscordAuth(true)">Continue to Discord →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Simplistic Scrim Voice Player -->
+  <div id="modal-voice-player" class="modal-backdrop" style="display: none;">
+    <div class="modal-card voice-player-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="vp-title" class="modal-title">🎵 Scrim Voice Player</h2>
+          <p id="vp-subtitle" class="modal-subtitle">Game ID</p>
+        </div>
+        <button class="modal-close-btn" onclick="closeVoicePlayerModal()" title="Stop &amp; Close">✕</button>
+      </div>
+
+      <div class="modal-body" style="gap: 12px;">
+        <div class="vp-meta-box">
+          <div class="vp-meta-chips" id="vp-meta-chips"></div>
+          <div class="vp-meta-notes" id="vp-meta-notes" style="display: none;"></div>
+        </div>
+
+        <div class="vp-timeline-wrap">
+          <input type="range" id="vp-seek-slider" class="vp-seek-slider" min="0" max="100" step="0.1" value="0">
+          <div class="vp-time-row">
+            <span id="vp-time-current" class="vp-time-label">00:00</span>
+            <span id="vp-time-total" class="vp-time-label">00:00</span>
+          </div>
+        </div>
+
+        <div class="vp-controls-row">
+          <button id="vp-btn-toggle" class="btn-small btn-vp-play" onclick="toggleVoicePlayerPause()">⏸ Pause</button>
+          <div class="vp-volume-wrap">
+            <span style="font-size: 13px;">🔊</span>
+            <input type="range" id="vp-vol-slider" class="vp-vol-slider" min="0" max="200" value="80" oninput="onVoicePlayerVolumeInput(this.value)">
+            <span id="vp-vol-label" class="vp-vol-label">80%</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn-small" onclick="closeVoicePlayerModal()">⏹ Stop &amp; Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Beginner Onboarding Walkthrough -->
+  <div id="onboarding-overlay" class="onboarding-overlay" style="display: none;">
+    <div id="onboarding-spotlight" class="onboarding-spotlight"></div>
+    <div id="onboarding-card" class="onboarding-card">
+      <div class="onboarding-card-header">
+        <span id="onboarding-step-badge" class="onboarding-step-badge">Step 1 of 6</span>
+        <button id="onboarding-btn-skip" class="onboarding-skip-btn" onclick="completeOnboardingTour()">Skip Tour</button>
+      </div>
+      <h3 id="onboarding-title" class="onboarding-title"></h3>
+      <p id="onboarding-body" class="onboarding-body"></p>
+      <div class="onboarding-footer">
+        <div id="onboarding-dots" class="onboarding-dots"></div>
+        <div class="onboarding-actions">
+          <button id="onboarding-btn-back" class="btn-small onboarding-btn-back" onclick="prevOnboardingStep()">← Back</button>
+          <button id="onboarding-btn-next" class="btn-small onboarding-btn-next" onclick="nextOnboardingStep()">Next →</button>
+        </div>
       </div>
     </div>
   </div>
