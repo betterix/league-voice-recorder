@@ -123,7 +123,8 @@ league-voice-recorder/
 ## 3. System Architecture & Component Reference
 
 ### 3.1 Recording Engine (`src/record/` & `src/audio/`)
-- **Zero-Latency Match Start**: Uses a persistent HTTP keep-alive connection polling `https://127.0.0.1:2999/liveclientdata/allgamedata` with optimized, targeted JSON key parsing (`src/lcu/live_api.rs`). When the match begins, audio recording starts in under 1ms.
+- **Zero-Latency Match Start**: Uses a persistent HTTP keep-alive connection polling `https://127.0.0.1:2999/liveclientdata/gamestats` (with `allgamedata` and HTTP protocol fallback caching in `src/lcu/live_api.rs`). When the match begins, audio recording starts in under 1ms. Once `in_match` is active, the `is_replay_active()` guard is throttled to every `2s` to halve `:2999` polling traffic.
+- **Zero-Churn Audio Streaming (`src/audio/capture.rs`)**: Disk writer threads reuse a single scratch `Vec<u8>` buffer across PCM chunks, and Discord WASAPI process loopback decodes stereo `f32` frames via contiguous slice chunking (`make_contiguous().chunks_exact(8)`) with pre-sized callback buffers.
 - **Sample-Accurate Audio Alignment**:
   - `first_game_time` is recorded at the exact moment capture begins.
   - If recording starts after `00:00:00`, exact silence frames are prepended.
@@ -135,7 +136,7 @@ league-voice-recorder/
 - **Hands-Free Match Auto-Stop**: When the match finishes and `<GameID>.mp3` is saved, the engine automatically signals completion and resets UI state.
 
 ### 3.2 Replay Synchronizer (`src/replay/`)
-- **ROFL Detection & Game ID Parsing**: Inspects active processes for `League of Legends.exe` containing `.rofl` command lines (`src/replay/process.rs`), parses the Game ID (e.g. `EUW1-8052864504.rofl`), and loads `<GameID>.mp3`.
+- **ROFL Detection & Game ID Parsing**: Inspects active processes for `League of Legends.exe` containing `.rofl` command lines (`src/replay/process.rs`), parses the Game ID (e.g. `EUW1-8052864504.rofl`), and loads `<GameID>.mp3`. Once a replay session is locked (`had_active_replay`), `.rofl` command-line scanning is skipped on subsequent `50ms` ticks.
 - **Targeted Replay API Polling (`:2999/replay/playback`)**:
   - Polls replay time, speed, and pause state every 50ms using targeted deserialization (`src/replay/api.rs`).
   - **Zero-Latency Unpause**: If unpausing at the same timestamp (`abs(game_time - paused_game_time) < 0.25`), calls `player.play()` immediately without an unnecessary pipeline seek.
@@ -147,6 +148,7 @@ league-voice-recorder/
   - **Recorder HUD Mode**: Pulsing REC pill, match timer, dual-channel audio visualizers using 24-step GradeX harmonic modulation.
   - **Replay HUD Mode**: Needle waveform canvas tracking playback progress, interactive volume slider, and playback status pill.
 - **Anti-Bleed Focus Isolation**: Overlay is only visible when actively recording or syncing AND `League of Legends.exe` is the active foreground window. Alt-tabbing hides it immediately.
+- **Dynamic Process Lifecycle & 0-FPS Idle Rendering**: When `hud_overlay_enabled` is `false`, the `"overlay"` WebView2 window is closed/destroyed (`destroy_overlay_window`) so its renderer process is removed from memory until re-enabled or previewed. While hidden, `ui/overlay.html` pauses rendering at **0 FPS** and slows sync polling to `500ms`.
 - **Native Dragging & Click-Through**: Supports Windows `WS_EX_TRANSPARENT` for complete click-through into the game, while preserving dedicated hit targets for the lock toggle and volume slider.
 
 ### 3.4 System Tray (`src/tray/`, `src/main.rs`)

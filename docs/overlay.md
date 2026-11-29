@@ -73,14 +73,14 @@ flowchart TD
     Foreground -- "No (Alt-Tabbed / Desktop)" --> Hide
 ```
 
-1. **ChampSelect Pre-Warming**:
-   - The overlay webview is created and pre-warmed in memory on application launch, incurring zero loading hitch when the game engine boots.
-   - It remains completely hidden (`win.hide()`) throughout Lobby and ChampSelect.
+1. **Dynamic WebView2 Lifecycle & Pre-Warming**:
+   - When `hud_overlay_enabled` is `true`, the overlay webview is created and pre-warmed on launch, remaining hidden (`win.hide()`) at **0 FPS** throughout Lobby and ChampSelect.
+   - When `hud_overlay_enabled` is `false`, the `"overlay"` WebView2 window is closed/destroyed (`destroy_overlay_window`) so its renderer process is completely removed from memory (and recreated on demand if re-enabled or previewed in Settings).
 2. **Instant Loading Screen Launch**:
-   - The exact moment `League of Legends.exe` appears in the foreground, the overlay becomes visible.
+   - The exact moment `League of Legends.exe` appears in the foreground, the overlay becomes visible and begins rendering (30 FPS active, 3 FPS silent/paused via `setTimeout`-gated `requestAnimationFrame`).
 3. **Alt-Tab Smart Isolation**:
    - Using native Win32 `GetForegroundWindow` and `GetWindowThreadProcessId`, the monitor identifies when the user switches away from League (e.g. to Discord, Chrome, or Windows desktop).
-   - The overlay immediately hides to keep the desktop clutter-free, and instantly re-appears when switching back to the game.
+   - The overlay immediately hides to keep the desktop clutter-free (dropping back to **0 FPS**), and instantly re-appears when switching back to the game.
 
 ---
 
