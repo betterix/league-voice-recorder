@@ -65,8 +65,24 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for AppLogLayer {
         if !visitor.0.is_empty() {
             let timestamp = get_timestamp();
             let entry = format!("[{}] {}", timestamp, visitor.0);
-            if let Ok(mut q) = self.queue.lock() {
-                q.push(entry);
+            let mut pushed = false;
+            if let Ok(guard) = MAIN_APP_HANDLE.try_lock() {
+                if let Some(app) = guard.as_ref() {
+                    use tauri::Manager;
+                    if let Some(win) = app.get_webview_window("main") {
+                        if win.is_visible().unwrap_or(false) {
+                            if let Ok(json_entry) = serde_json::to_string(&entry) {
+                                let _ = win.eval(&format!("if(window.appendLog)window.appendLog({});", json_entry));
+                                pushed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if !pushed {
+                if let Ok(mut q) = self.queue.lock() {
+                    q.push(entry);
+                }
             }
         }
     }

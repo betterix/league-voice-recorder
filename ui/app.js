@@ -28,7 +28,7 @@ let smoothApp = 0.0;
 let smoothMic = 0.0;
 let autoscroll = true;
 let saveDebounceTimer = null;
-let currentAppVersion = LVR_CACHE.get("app_version", "0.6.5");
+let currentAppVersion = LVR_CACHE.get("app_version", "0.6.6");
 
 // Immediate Frame-0 Theme Application
 try {
@@ -1312,6 +1312,10 @@ function renderOnboardingStep() {
   }
 
   requestAnimationFrame(positionOnboardingSpotlight);
+  // Re-measure after .tab-content.active lvrStreamIn (135ms delay + 400ms duration) settles
+  setTimeout(() => {
+    if (onboardingActive) positionOnboardingSpotlight();
+  }, 560);
 }
 
 async function selectOnboardingLanguage(langCode) {
@@ -1345,7 +1349,7 @@ function positionOnboardingSpotlight() {
     return;
   }
 
-  target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  target.scrollIntoView({ behavior: "auto", block: "nearest" });
   const rect = target.getBoundingClientRect();
   const pad = 8;
   const sTop = Math.max(6, rect.top - pad);
@@ -2285,6 +2289,7 @@ window.addEventListener("DOMContentLoaded", () => {
     invokeTauri("show_main_window");
 
     setTimeout(() => {
+      pollLogs();
       refreshHealth();
       pollStatus();
       loadAudioDevices();
@@ -2303,7 +2308,9 @@ window.addEventListener("DOMContentLoaded", () => {
 
     setTimeout(() => checkForUpdates(true), 10000);
 
-    setInterval(pollLogs, 500);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) pollLogs();
+    });
     updateAudioPolling();
   });
 
