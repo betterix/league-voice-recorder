@@ -772,12 +772,23 @@ fn get_config() -> Result<AppConfig, String> {
 }
 
 #[tauri::command]
-fn save_config(config: AppConfig, state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
+fn save_config(config: AppConfig, app: tauri::AppHandle, state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
     state.hud_locked.store(config.hud_locked, Ordering::SeqCst);
     state.hud_overlay_enabled.store(config.hud_overlay_enabled, Ordering::SeqCst);
     let mic_name = config.mic_device_name.clone();
+    let overlay_enabled = config.hud_overlay_enabled;
     config.save().map_err(|e| e.to_string())?;
     state.log("⚙️ Settings saved successfully.");
+
+    let is_preview = state.hud_preview_mode.lock().map(|m| m.is_some()).unwrap_or(false);
+    if !overlay_enabled && !is_preview {
+        destroy_overlay_window(&app);
+    } else if overlay_enabled {
+        let app_clone = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            ensure_overlay_window(&app_clone);
+        });
+    }
 
     // Update live preview monitor with new microphone selection if recording is idle
     if !state.rec_active.load(Ordering::Relaxed) {
@@ -1575,9 +1586,36 @@ fn update_tray_status(state: &AppState) {
     }
 }
 
+static OVERLAY_SETUP_DONE: AtomicBool = AtomicBool::new(false);
+
+fn ensure_overlay_window(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if app.get_webview_window("overlay").is_none() {
+        if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "overlay") {
+            let _ = tauri::WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build());
+        }
+    }
+    setup_overlay(app);
+}
+
+fn destroy_overlay_window(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    OVERLAY_HWND.store(0, Ordering::SeqCst);
+    OVERLAY_SETUP_DONE.store(false, Ordering::SeqCst);
+    #[cfg(windows)]
+    PREV_OVERLAY_WND_PROC.store(0, Ordering::SeqCst);
+    if let Some(win) = app.get_webview_window("overlay") {
+        let _ = win.close();
+    }
+}
+
 fn create_aux_windows(app: &tauri::AppHandle) {
     use tauri::Manager;
+    let overlay_enabled = AppConfig::load().map(|c| c.hud_overlay_enabled).unwrap_or(true);
     for label in ["overlay", "toast"] {
+        if label == "overlay" && !overlay_enabled {
+            continue;
+        }
         if app.get_webview_window(label).is_some() {
             continue;
         }
@@ -1589,7 +1627,6 @@ fn create_aux_windows(app: &tauri::AppHandle) {
 
 fn setup_overlay(app: &tauri::AppHandle) {
     use tauri::Manager;
-    static OVERLAY_SETUP_DONE: AtomicBool = AtomicBool::new(false);
     if OVERLAY_SETUP_DONE.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -1693,7 +1730,24 @@ pub struct HudDataDto {
 
 #[tauri::command]
 fn get_hud_data(state: tauri::State<'_, Arc<AppState>>) -> HudDataDto {
-    let cfg = AppConfig::load().unwrap_or_default();
+    static HUD_CFG_CACHE: std::sync::Mutex<Option<(std::time::Instant, AppConfig)>> = std::sync::Mutex::new(None);
+    let cfg = if let Ok(mut lk) = HUD_CFG_CACHE.lock() {
+        if let Some((inst, ref cached)) = *lk {
+            if inst.elapsed() < std::time::Duration::from_secs(2) {
+                cached.clone()
+            } else {
+                let fresh = AppConfig::load().unwrap_or_default();
+                *lk = Some((std::time::Instant::now(), fresh.clone()));
+                fresh
+            }
+        } else {
+            let fresh = AppConfig::load().unwrap_or_default();
+            *lk = Some((std::time::Instant::now(), fresh.clone()));
+            fresh
+        }
+    } else {
+        AppConfig::load().unwrap_or_default()
+    };
     let preview_mode = state.hud_preview_mode.lock().map(|m| m.clone()).unwrap_or(None);
     let cur_vol = state.replay_volume.lock().map(|v| (*v * 100.0).round() as u32).unwrap_or(cfg.replay_volume);
 
@@ -1789,8 +1843,7 @@ fn overlay_start_dragging(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn overlay_preview_rec(app: tauri::AppHandle, state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
-    create_aux_windows(&app);
-    setup_overlay(&app);
+    ensure_overlay_window(&app);
     use tauri::Manager;
     if let Ok(mut mode) = state.hud_preview_mode.lock() {
         *mode = Some("RECORD".to_string());
@@ -1810,8 +1863,7 @@ fn overlay_preview_rec(app: tauri::AppHandle, state: tauri::State<'_, Arc<AppSta
 
 #[tauri::command]
 fn overlay_preview_replay(app: tauri::AppHandle, state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
-    create_aux_windows(&app);
-    setup_overlay(&app);
+    ensure_overlay_window(&app);
     use tauri::Manager;
     if let Ok(mut mode) = state.hud_preview_mode.lock() {
         *mode = Some("REPLAY".to_string());
@@ -1835,7 +1887,9 @@ fn overlay_hide_preview(app: tauri::AppHandle, state: tauri::State<'_, Arc<AppSt
     if let Ok(mut mode) = state.hud_preview_mode.lock() {
         *mode = None;
     }
-    if let Some(win) = app.get_webview_window("overlay") {
+    if !state.hud_overlay_enabled.load(Ordering::SeqCst) {
+        destroy_overlay_window(&app);
+    } else if let Some(win) = app.get_webview_window("overlay") {
         let _ = win.hide();
     }
     Ok(())
@@ -2326,12 +2380,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    // Dedicated Fast HUD Overlay Visibility Synchronizer (50ms responsive detection)
+    // Dedicated Fast HUD Overlay Visibility Synchronizer (50ms active, 500ms idle)
     let hud_sync_state = state.clone();
     tokio::spawn(async move {
         let mut last_visible: Option<bool> = None;
         loop {
-            tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+            let is_active_session = hud_sync_state.rec_active.load(Ordering::Relaxed)
+                || hud_sync_state.rep_active.load(Ordering::Relaxed);
+            let sleep_ms = if is_active_session { 50 } else { 500 };
+            tokio::time::sleep(tokio::time::Duration::from_millis(sleep_ms)).await;
 
             let is_preview = hud_sync_state.hud_preview_mode.lock().map(|m| m.is_some()).unwrap_or(false);
             if is_preview {
@@ -2341,19 +2398,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let maybe_handle = hud_sync_state.app_handle.lock().ok().and_then(|h| h.clone());
             if let Some(handle) = maybe_handle {
                 use tauri::Manager;
+                let overlay_enabled = hud_sync_state.hud_overlay_enabled.load(Ordering::SeqCst);
+                if !overlay_enabled {
+                    if handle.get_webview_window("overlay").is_some() {
+                        destroy_overlay_window(&handle);
+                    }
+                    last_visible = Some(false);
+                    continue;
+                }
+
+                if handle.get_webview_window("overlay").is_none() {
+                    let h_clone = handle.clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        ensure_overlay_window(&h_clone);
+                    });
+                    continue;
+                }
+
                 if let Some(win) = handle.get_webview_window("overlay") {
                     #[cfg(windows)]
                     if let Ok(hwnd) = win.hwnd() {
                         OVERLAY_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
-                    }
-
-                    let overlay_enabled = hud_sync_state.hud_overlay_enabled.load(Ordering::SeqCst);
-                    if !overlay_enabled {
-                        if last_visible != Some(false) {
-                            let _ = win.hide();
-                            last_visible = Some(false);
-                        }
-                        continue;
                     }
 
                     let is_rec = hud_sync_state.rec_active.load(Ordering::SeqCst);
@@ -2398,11 +2463,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let auto_state = state.clone();
     tokio::spawn(async move {
         let mut last_phase = String::new();
+        let replay_client = league_voice_recorder::replay::ReplayApiClient::default();
         loop {
             tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
 
             // 1. Synchronize tray menu item and tooltip on every cycle
             update_tray_status(&auto_state);
+
+            // If a recording or replay sync is already active, no need to poll LCU/ROFL/config for auto-start
+            if auto_state.rec_active.load(Ordering::SeqCst) || auto_state.rep_active.load(Ordering::SeqCst) {
+                continue;
+            }
 
             let client_running = LcuCredentials::is_client_running();
             let game_running = LcuCredentials::is_game_process_running();
@@ -2418,8 +2489,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Check if active session is a Replay (either via .rofl process or Replay API :2999)
             let rofl_detected = RoflProcessDetector::detect_running_rofl().is_some();
             let replay_api_active = if !rofl_detected && game_running {
-                let client = league_voice_recorder::replay::ReplayApiClient::default();
-                client.get_playback_state().await.ok().flatten().is_some()
+                replay_client.get_playback_state().await.ok().flatten().is_some()
             } else {
                 false
             };

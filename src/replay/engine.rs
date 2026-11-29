@@ -146,13 +146,21 @@ impl ReplaySynchronizer {
 
         while !stop_signal.load(Ordering::Relaxed) {
             // Dual Detection Strategy:
-            // 1. Process command line inspection for .rofl path and Game ID
-            let rofl_opt = RoflProcessDetector::detect_running_rofl();
+            // Skip process/command-line scanning once we've locked onto an active replay session.
+            let rofl_opt = if had_active_replay {
+                None
+            } else {
+                RoflProcessDetector::detect_running_rofl()
+            };
 
             // 2. Direct Replay API inspection (:2999/replay/playback)
             let api_playback_opt = self.api_client.get_playback_state().await.ok().flatten();
 
-            let is_game_running = crate::lcu::LcuCredentials::is_game_process_running();
+            let is_game_running = if had_active_replay {
+                true
+            } else {
+                crate::lcu::LcuCredentials::is_game_process_running()
+            };
 
             // Once a replay was actively syncing, it remains active ONLY while the Replay API responds.
             // When the user exits the replay, API stops responding immediately.

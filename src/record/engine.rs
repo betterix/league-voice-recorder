@@ -115,6 +115,7 @@ impl LeagueRecorder {
         }
         let mut in_match = false;
         let mut capture_started = false;
+        let mut last_replay_guard = Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now);
 
         let mut audio_capture = AudioCaptureManager::new();
         let mic_target = if self.config.mic_device_name.is_empty() || self.config.mic_device_name == "default" {
@@ -160,23 +161,27 @@ impl LeagueRecorder {
                 continue;
             }
 
-            // Guard 2: Never record active ROFL replays
-            if self.is_replay_active().await {
-                if in_match {
-                    warn!("Replay detected during recording! Aborting live match capture.");
-                    self.is_recording.store(false, Ordering::SeqCst);
-                    self.is_paused.store(false, Ordering::SeqCst);
-                    update_status("IDLE", "");
+            // Guard 2: Never record active ROFL replays (throttled to every 2s while in_match)
+            let check_replay_guard = !in_match || last_replay_guard.elapsed() >= Duration::from_secs(2);
+            if check_replay_guard {
+                last_replay_guard = Instant::now();
+                if self.is_replay_active().await {
+                    if in_match {
+                        warn!("Replay detected during recording! Aborting live match capture.");
+                        self.is_recording.store(false, Ordering::SeqCst);
+                        self.is_paused.store(false, Ordering::SeqCst);
+                        update_status("IDLE", "");
+                        update_clock(None);
+                        let (loop_path, mic_path, _) = audio_capture.stop_and_take_files();
+                        let _ = std::fs::remove_file(loop_path);
+                        let _ = std::fs::remove_file(mic_path);
+                        return;
+                    }
+                    update_status("WATCHING", "Replay active (ignoring)...");
                     update_clock(None);
-                    let (loop_path, mic_path, _) = audio_capture.stop_and_take_files();
-                    let _ = std::fs::remove_file(loop_path);
-                    let _ = std::fs::remove_file(mic_path);
-                    return;
+                    sleep(Duration::from_millis(500)).await;
+                    continue;
                 }
-                update_status("WATCHING", "Replay active (ignoring)...");
-                update_clock(None);
-                sleep(Duration::from_millis(500)).await;
-                continue;
             }
 
             match self.live_client.poll_game_time().await {

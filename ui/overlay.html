@@ -308,16 +308,34 @@
       isDraggingSlider = false;
     });
 
-    // FPS Capping & Idle Throttling (30 FPS max active, 3 FPS idle/silence)
+    // FPS Capping & Idle Throttling (30 FPS max active, 3 FPS idle/silence, 0 FPS when hidden)
     const TARGET_FPS = 30;
     const FRAME_INTERVAL = 1000 / TARGET_FPS; // ~33.3ms
     let lastRenderTime = 0;
+    let hudVisible = false;
+    let renderScheduled = false;
+    let renderTimer = null;
+    let lastAppliedOpacity = null;
+    let lastSliderDisplay = null;
+
+    function scheduleRender(delayMs = 0) {
+      if (renderScheduled || document.hidden || !hudVisible) return;
+      renderScheduled = true;
+      if (delayMs > 8) {
+        renderTimer = setTimeout(() => {
+          renderTimer = null;
+          requestAnimationFrame(render);
+        }, delayMs - 4);
+      } else {
+        requestAnimationFrame(render);
+      }
+    }
 
     function render(timestamp) {
+      renderScheduled = false;
       if (!timestamp) timestamp = performance.now();
 
-      if (document.hidden) {
-        setTimeout(() => requestAnimationFrame(render), 250);
+      if (document.hidden || !hudVisible) {
         return;
       }
 
@@ -328,7 +346,7 @@
       // When completely silent or paused, throttle down to ~3 FPS just to keep clock fresh
       const minInterval = isActive ? FRAME_INTERVAL : 300;
       if (elapsed < minInterval) {
-        requestAnimationFrame(render);
+        scheduleRender(minInterval - elapsed);
         return;
       }
 
@@ -342,8 +360,12 @@
       wavePhase = (wavePhase + 0.14) % (Math.PI * 200.0);
       ctx.clearRect(0, 0, 350, 76);
 
-      // Card Opacity: applies universally to card background, visualizers, scales, borders and texts
-      card.style.opacity = Math.max(0.3, Math.min(1.0, opacity));
+      // Card Opacity: only mutate DOM when value actually changes
+      const clampedOpacity = Math.max(0.3, Math.min(1.0, opacity));
+      if (lastAppliedOpacity !== clampedOpacity) {
+        card.style.opacity = clampedOpacity;
+        lastAppliedOpacity = clampedOpacity;
+      }
 
       // Vertical divider
       ctx.beginPath();
@@ -381,14 +403,20 @@
       ctx.fillText(timeStr, TIMER_X, TIMER_Y);
 
       if (hudMode === "RECORD") {
-        sliderHit.style.display = "none";
+        if (lastSliderDisplay !== "none") {
+          sliderHit.style.display = "none";
+          lastSliderDisplay = "none";
+        }
         renderRecorder();
       } else {
-        sliderHit.style.display = "block";
+        if (lastSliderDisplay !== "block") {
+          sliderHit.style.display = "block";
+          lastSliderDisplay = "block";
+        }
         renderReplay();
       }
 
-      requestAnimationFrame(render);
+      scheduleRender(isActive ? 0 : 290);
     }
 
     function renderRecorder() {
@@ -574,26 +602,38 @@
           isLocked = Boolean(data.locked);
           opacity = typeof data.opacity === "number" ? data.opacity : 0.85;
 
+          const wasVisible = hudVisible;
+          hudVisible = Boolean(data.visible || data.is_preview);
+          if (hudVisible && !wasVisible) {
+            scheduleRender(0);
+          }
+
           card.classList.toggle("locked", isLocked);
           if (isLocked) {
             card.removeAttribute("data-tauri-drag-region");
           } else {
             card.setAttribute("data-tauri-drag-region", "");
           }
-          card.style.opacity = opacity;
+          const clampedOpacity = Math.max(0.3, Math.min(1.0, opacity));
+          if (lastAppliedOpacity !== clampedOpacity) {
+            card.style.opacity = clampedOpacity;
+            lastAppliedOpacity = clampedOpacity;
+          }
         }
       } catch (e) {}
     }
 
-    // Adaptive State Sync (60ms when live sound/match active, 250ms when idle in lobby)
+    // Adaptive State Sync (60ms when live sound/match active, 500ms when hidden/idle)
     let syncTimer = null;
     async function scheduleSync() {
       if (!document.hidden) {
         await syncState();
       }
-      const isLive = (hudMode === "RECORD" && (micLevel > 0.002 || discordLevel > 0.002 || timeStr !== "00:00")) ||
-                     (hudMode === "REPLAY" && (!isPaused || isDraggingSlider));
-      const delay = isLive ? 60 : 250;
+      const isLive = hudVisible && (
+        (hudMode === "RECORD" && (micLevel > 0.002 || discordLevel > 0.002 || timeStr !== "00:00")) ||
+        (hudMode === "REPLAY" && (!isPaused || isDraggingSlider))
+      );
+      const delay = !hudVisible ? 500 : (isLive ? 60 : 250);
       syncTimer = setTimeout(scheduleSync, delay);
     }
 
@@ -601,12 +641,12 @@
       if (!document.hidden) {
         clearTimeout(syncTimer);
         scheduleSync();
-        requestAnimationFrame(render);
+        scheduleRender(0);
       }
     });
 
     scheduleSync();
-    requestAnimationFrame(render);
+    scheduleRender(0);
   </script>
 </body>
 </html>

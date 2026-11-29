@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +21,7 @@ fn default_speed() -> f64 {
 pub struct ReplayApiClient {
     client: Client,
     endpoint: String,
+    prefer_http: AtomicBool,
 }
 
 impl Default for ReplayApiClient {
@@ -32,15 +34,30 @@ impl Default for ReplayApiClient {
         Self {
             client,
             endpoint: "https://127.0.0.1:2999/replay/playback".to_string(),
+            prefer_http: AtomicBool::new(false),
         }
     }
 }
 
 impl ReplayApiClient {
     pub async fn get_playback_state(&self) -> Result<Option<ReplayPlaybackState>, reqwest::Error> {
-        let resp_opt = match self.client.get(&self.endpoint).send().await {
-            Ok(r) => Some(r),
-            Err(_) => self.client.get("http://127.0.0.1:2999/replay/playback").send().await.ok(),
+        let http_url = "http://127.0.0.1:2999/replay/playback";
+        let resp_opt = if self.prefer_http.load(Ordering::Relaxed) {
+            if let Ok(r) = self.client.get(http_url).send().await {
+                Some(r)
+            } else if let Ok(r) = self.client.get(&self.endpoint).send().await {
+                self.prefer_http.store(false, Ordering::Relaxed);
+                Some(r)
+            } else {
+                None
+            }
+        } else if let Ok(r) = self.client.get(&self.endpoint).send().await {
+            Some(r)
+        } else if let Ok(r) = self.client.get(http_url).send().await {
+            self.prefer_http.store(true, Ordering::Relaxed);
+            Some(r)
+        } else {
+            None
         };
 
         if let Some(resp) = resp_opt {

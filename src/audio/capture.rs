@@ -69,15 +69,17 @@ fn spawn_audio_writer(path: PathBuf, rx: Receiver<AudioWriteOp>) -> JoinHandle<(
         };
 
         let mut writer = BufWriter::with_capacity(65536, file);
+        let mut bytes_buf: Vec<u8> = Vec::with_capacity(4096);
 
         while let Ok(op) = rx.recv() {
             match op {
                 AudioWriteOp::Data(samples) => {
-                    let mut bytes = Vec::with_capacity(samples.len() * 2);
+                    bytes_buf.clear();
+                    bytes_buf.reserve(samples.len() * 2);
                     for s in samples {
-                        bytes.extend_from_slice(&s.to_le_bytes());
+                        bytes_buf.extend_from_slice(&s.to_le_bytes());
                     }
-                    let _ = writer.write_all(&bytes);
+                    let _ = writer.write_all(&bytes_buf);
                 }
                 AudioWriteOp::TruncateBytes(bytes_to_cut) => {
                     let _ = writer.flush();
@@ -286,7 +288,7 @@ impl AudioCaptureManager {
                                     return;
                                 }
                                 let is_muted = mute_f32.load(Ordering::Relaxed);
-                                let mut local = Vec::new();
+                                let mut local = Vec::with_capacity((data.len() / channels.max(1)) * 2 + 2);
                                 let mut local_peak = 0.0f32;
                                 for frame in data.chunks(channels) {
                                     acc += 1.0;
@@ -559,25 +561,22 @@ impl AudioCaptureManager {
                         if h_event.wait_for_event(100).is_ok() {
                             let _ = capture_client.read_from_device_to_deque(&mut sample_queue);
 
-                            if !sample_queue.is_empty() {
-                                let mut local = Vec::new();
-                                let mut local_peak = 0.0f32;
+                            let num_frames = sample_queue.len() / 8;
+                            if num_frames > 0 {
+                                let aligned_bytes = num_frames * 8;
                                 let is_paused = pause_clone.load(Ordering::Relaxed);
+                                let mut local = if is_paused {
+                                    Vec::new()
+                                } else {
+                                    Vec::with_capacity(num_frames * 2)
+                                };
+                                let mut local_peak = 0.0f32;
 
-                                while sample_queue.len() >= 8 {
-                                    let b0 = sample_queue.pop_front().unwrap();
-                                    let b1 = sample_queue.pop_front().unwrap();
-                                    let b2 = sample_queue.pop_front().unwrap();
-                                    let b3 = sample_queue.pop_front().unwrap();
-                                    let left_f32 = f32::from_le_bytes([b0, b1, b2, b3]);
-
-                                    let b4 = sample_queue.pop_front().unwrap();
-                                    let b5 = sample_queue.pop_front().unwrap();
-                                    let b6 = sample_queue.pop_front().unwrap();
-                                    let b7 = sample_queue.pop_front().unwrap();
-                                    let right_f32 = f32::from_le_bytes([b4, b5, b6, b7]);
-
-                                    if !is_paused {
+                                if !is_paused {
+                                    let slice = &sample_queue.make_contiguous()[..aligned_bytes];
+                                    for chunk in slice.chunks_exact(8) {
+                                        let left_f32 = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                                        let right_f32 = f32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
                                         let max_v = left_f32.abs().max(right_f32.abs());
                                         if max_v > local_peak {
                                             local_peak = max_v;
@@ -586,6 +585,7 @@ impl AudioCaptureManager {
                                         local.push((right_f32.clamp(-1.0, 1.0) * 32767.0) as i16);
                                     }
                                 }
+                                sample_queue.drain(..aligned_bytes);
 
                                 if !is_paused && !local.is_empty() {
                                     if let Ok(mut pk) = peak_clone.lock() {

@@ -337,13 +337,37 @@ impl LcuCredentials {
     }
 
     fn refresh_cached_processes() -> (bool, bool) {
-        static CACHE: std::sync::Mutex<Option<(std::time::Instant, bool, bool)>> = std::sync::Mutex::new(None);
+        static CACHE: std::sync::Mutex<Option<(System, std::time::Instant, bool, bool)>> = std::sync::Mutex::new(None);
         if let Ok(mut lk) = CACHE.lock() {
-            if let Some((inst, c, g)) = *lk {
-                if inst.elapsed() < std::time::Duration::from_millis(800) {
-                    return (c, g);
+            if let Some((ref mut sys, ref mut inst, ref mut cached_c, ref mut cached_g)) = *lk {
+                if inst.elapsed() < std::time::Duration::from_millis(1200) {
+                    return (*cached_c, *cached_g);
                 }
+                sys.refresh_processes_specifics(
+                    sysinfo::ProcessesToUpdate::All,
+                    true,
+                    sysinfo::ProcessRefreshKind::nothing(),
+                );
+                let mut client = false;
+                let mut game = false;
+                for (_pid, proc) in sys.processes() {
+                    let name = proc.name().to_string_lossy().to_lowercase();
+                    if name.contains("leagueclient") {
+                        client = true;
+                    }
+                    if name == "league of legends.exe" || name.contains("league of legends") {
+                        game = true;
+                    }
+                    if client && game {
+                        break;
+                    }
+                }
+                *inst = std::time::Instant::now();
+                *cached_c = client;
+                *cached_g = game;
+                return (client, game);
             }
+
             let Ok(mut sys) = System::new() else { return (false, false); };
             sys.refresh_processes_specifics(
                 sysinfo::ProcessesToUpdate::All,
@@ -364,7 +388,7 @@ impl LcuCredentials {
                     break;
                 }
             }
-            *lk = Some((std::time::Instant::now(), client, game));
+            *lk = Some((sys, std::time::Instant::now(), client, game));
             (client, game)
         } else {
             (false, false)
@@ -378,6 +402,9 @@ impl LcuCredentials {
 
     /// Checks if the 3D League of Legends game engine is actively running.
     pub fn is_game_process_running() -> bool {
+        if std::env::var_os("LVR_SIMULATE_GAME").is_some() {
+            return true;
+        }
         Self::refresh_cached_processes().1
     }
 }
