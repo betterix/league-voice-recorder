@@ -1420,10 +1420,11 @@ unsafe extern "system" fn overlay_window_subclass_proc(
     }
 }
 
-#[cfg(windows)]
 fn restore_main_window_robust(win: &tauri::WebviewWindow) {
+    DORMANT_PREWARM.store(false, Ordering::SeqCst);
     let _ = win.show();
     let _ = win.unminimize();
+    #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {
         unsafe {
             ShowWindow(hwnd.0 as isize, 9); // SW_RESTORE
@@ -1431,15 +1432,9 @@ fn restore_main_window_robust(win: &tauri::WebviewWindow) {
         }
     }
     let _ = win.set_focus();
+    #[cfg(windows)]
     // Nudge WebView2 compositor to repaint in case DWM/GPU surface was reclaimed while hidden
     let _ = win.eval("requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));");
-}
-
-#[cfg(not(windows))]
-fn restore_main_window_robust(win: &tauri::WebviewWindow) {
-    let _ = win.show();
-    let _ = win.unminimize();
-    let _ = win.set_focus();
 }
 
 #[cfg(windows)]
@@ -1494,8 +1489,13 @@ fn overlay_forward_click(app: tauri::AppHandle, button: String) -> Result<(), St
     Ok(())
 }
 
+static DORMANT_PREWARM: AtomicBool = AtomicBool::new(false);
+
 #[tauri::command]
 fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
+    if DORMANT_PREWARM.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     use tauri::Manager;
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
@@ -2360,6 +2360,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("🎮 League Voice Recorder v{}", env!("CARGO_PKG_VERSION"));
 
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--prewarm") {
+        DORMANT_PREWARM.store(true, Ordering::SeqCst);
+    }
     if args.iter().any(|arg| arg == "--headless" || arg == "--cli") {
         #[cfg(windows)]
         unsafe {
@@ -2486,6 +2489,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // 1. Synchronize tray menu item and tooltip on every cycle
             update_tray_status(&auto_state);
 
+            // Dormant pre-warm mode: stay idle until user opens the window
+            if DORMANT_PREWARM.load(Ordering::SeqCst) {
+                continue;
+            }
+
             // If a recording or replay sync is already active, no need to poll LCU/ROFL/config for auto-start
             if auto_state.rec_active.load(Ordering::SeqCst) || auto_state.rep_active.load(Ordering::SeqCst) {
                 continue;
@@ -2569,6 +2577,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_background_color(Some(tauri::webview::Color(11, 17, 32, 255)));
+                if !DORMANT_PREWARM.load(Ordering::SeqCst) {
+                    let _ = window.show();
+                }
 
                 #[cfg(windows)]
                 if let Ok(hwnd) = window.hwnd() {
