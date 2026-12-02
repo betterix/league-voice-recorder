@@ -28,7 +28,7 @@ let smoothApp = 0.0;
 let smoothMic = 0.0;
 let autoscroll = true;
 let saveDebounceTimer = null;
-let currentAppVersion = LVR_CACHE.get("app_version", "0.6.6");
+let currentAppVersion = LVR_CACHE.get("app_version", "0.6.7");
 
 // Immediate Frame-0 Theme Application
 try {
@@ -2006,17 +2006,17 @@ let statusPollTimer = null;
 let currentPollInterval = 10000;
 
 function updateAudioPolling() {
-  // If window is minimized / hidden to tray, pause VU meter polling
-  if (document.hidden) {
+  // Pause VU meter polling when hidden or completely idle (saves Renderer RAM & GPU spikes)
+  if (document.hidden || (!isRecording && !isReplaySync)) {
     if (audioPollTimer) {
       clearInterval(audioPollTimer);
       audioPollTimer = null;
     }
     return;
   }
-  const interval = (isRecording || isReplaySync) ? 60 : 120;
-  if (audioPollTimer) clearInterval(audioPollTimer);
-  audioPollTimer = setInterval(pollAudioLevels, interval);
+  if (!audioPollTimer) {
+    audioPollTimer = setInterval(pollAudioLevels, 80);
+  }
 }
 
 // Window visibility state observer: pauses polling loops when minimized to tray
@@ -2037,8 +2037,8 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function scaleVu(peak) {
-  if (peak <= 0.0005) return 0.0;
-  return Math.max(0.0, Math.min(1.0, Math.pow((peak - 0.0005) / 0.9995, 0.42)));
+  if (peak <= 0.0025) return 0.0;
+  return Math.max(0.0, Math.min(1.0, Math.pow((peak - 0.0025) / 0.9975, 0.42)));
 }
 
 function setStatusPollingRate(intervalMs) {
@@ -2059,80 +2059,97 @@ async function pollLogs() {
 let lastAppPct = -1;
 let lastMicPct = -1;
 let lastMicMuted = null;
+let audioPollInFlight = false;
+let cachedMeterEls = null;
+
+function getMeterEls() {
+  if (!cachedMeterEls) {
+    cachedMeterEls = {
+      fillApp: document.getElementById("meter-app"),
+      fillMic: document.getElementById("meter-mic"),
+      lblMic: document.getElementById("lbl-meter-mic"),
+      trackMic: document.getElementById("track-meter-mic"),
+      dbgApp: document.getElementById("dbg-app-peak"),
+      dbgMic: document.getElementById("dbg-mic-peak"),
+    };
+  }
+  return cachedMeterEls;
+}
 
 async function pollAudioLevels() {
-  const fillApp = document.getElementById("meter-app");
-  const fillMic = document.getElementById("meter-mic");
-  const lblMic = document.getElementById("lbl-meter-mic");
-  const trackMic = document.getElementById("track-meter-mic");
+  if (document.hidden || audioPollInFlight) return;
+  audioPollInFlight = true;
+  try {
+    const { fillApp, fillMic, lblMic, trackMic, dbgApp, dbgMic } = getMeterEls();
 
-  const levels = await invokeTauri("get_audio_levels");
-  if (levels) {
-    const rawApp = levels.app_level || 0;
-    const rawMic = levels.mic_level || 0;
-    const isDiscordMuted = Boolean(levels.is_discord_muted);
+    const levels = await invokeTauri("get_audio_levels");
+    if (levels) {
+      const rawApp = levels.app_level || 0;
+      const rawMic = levels.mic_level || 0;
+      const isDiscordMuted = Boolean(levels.is_discord_muted);
 
-    const targetApp = scaleVu(rawApp);
-    const targetMic = scaleVu(rawMic);
+      const targetApp = scaleVu(rawApp);
+      const targetMic = scaleVu(rawMic);
 
-    // Ballistic smoothing matching Python: snappy attack, silky exponential decay
-    if (targetApp > smoothApp) {
-      smoothApp = smoothApp * 0.35 + targetApp * 0.65;
-    } else {
-      smoothApp = Math.max(0.0, smoothApp * 0.84);
-    }
-
-    if (targetMic > smoothMic) {
-      smoothMic = smoothMic * 0.35 + targetMic * 0.65;
-    } else {
-      smoothMic = Math.max(0.0, smoothMic * 0.84);
-    }
-
-    if (smoothApp < 0.005) smoothApp = 0;
-    if (smoothMic < 0.005) smoothMic = 0;
-
-    const appPct = Math.min(100, Math.round(smoothApp * 100));
-    if (appPct !== lastAppPct) {
-      lastAppPct = appPct;
-      if (fillApp) fillApp.style.width = `${appPct}%`;
-      const dbgApp = document.getElementById("dbg-app-peak");
-      if (dbgApp) dbgApp.innerText = `${appPct}%`;
-    }
-
-    const micPct = Math.min(100, Math.round(smoothMic * 100));
-    const dbgMic = document.getElementById("dbg-mic-peak");
-
-    if (isDiscordMuted !== lastMicMuted) {
-      lastMicMuted = isDiscordMuted;
-      if (isDiscordMuted) {
-        if (fillMic) {
-          fillMic.classList.add("muted");
-          fillMic.style.width = "100%";
-        }
-        if (lblMic) {
-          lblMic.classList.add("muted");
-          lblMic.innerText = "🔇 Mic (Muted):";
-        }
-        if (trackMic) trackMic.classList.add("muted");
-        if (dbgMic) dbgMic.innerText = "MUTED";
+      // Ballistic smoothing matching Python: snappy attack, silky exponential decay
+      if (targetApp > smoothApp) {
+        smoothApp = smoothApp * 0.35 + targetApp * 0.65;
       } else {
-        if (fillMic) {
-          fillMic.classList.remove("muted");
-          fillMic.style.width = `${micPct}%`;
-        }
-        if (lblMic) {
-          lblMic.classList.remove("muted");
-          lblMic.innerText = "🎤 Mic:";
-        }
-        if (trackMic) trackMic.classList.remove("muted");
-        if (dbgMic) dbgMic.innerText = `${micPct}%`;
-        lastMicPct = micPct;
+        smoothApp = Math.max(0.0, smoothApp * 0.84);
       }
-    } else if (!isDiscordMuted && micPct !== lastMicPct) {
-      lastMicPct = micPct;
-      if (fillMic) fillMic.style.width = `${micPct}%`;
-      if (dbgMic) dbgMic.innerText = `${micPct}%`;
+
+      if (targetMic > smoothMic) {
+        smoothMic = smoothMic * 0.35 + targetMic * 0.65;
+      } else {
+        smoothMic = Math.max(0.0, smoothMic * 0.84);
+      }
+
+      if (smoothApp < 0.005) smoothApp = 0;
+      if (smoothMic < 0.005) smoothMic = 0;
+
+      const appPct = Math.min(100, Math.round(smoothApp * 100));
+      if (appPct !== lastAppPct) {
+        lastAppPct = appPct;
+        if (fillApp) fillApp.style.transform = `scaleX(${appPct / 100})`;
+        if (dbgApp) dbgApp.innerText = `${appPct}%`;
+      }
+
+      const micPct = Math.min(100, Math.round(smoothMic * 100));
+
+      if (isDiscordMuted !== lastMicMuted) {
+        lastMicMuted = isDiscordMuted;
+        if (isDiscordMuted) {
+          if (fillMic) {
+            fillMic.classList.add("muted");
+            fillMic.style.transform = "scaleX(1)";
+          }
+          if (lblMic) {
+            lblMic.classList.add("muted");
+            lblMic.innerText = "🔇 Mic (Muted):";
+          }
+          if (trackMic) trackMic.classList.add("muted");
+          if (dbgMic) dbgMic.innerText = "MUTED";
+        } else {
+          if (fillMic) {
+            fillMic.classList.remove("muted");
+            fillMic.style.transform = `scaleX(${micPct / 100})`;
+          }
+          if (lblMic) {
+            lblMic.classList.remove("muted");
+            lblMic.innerText = "🎤 Mic:";
+          }
+          if (trackMic) trackMic.classList.remove("muted");
+          if (dbgMic) dbgMic.innerText = `${micPct}%`;
+          lastMicPct = micPct;
+        }
+      } else if (!isDiscordMuted && micPct !== lastMicPct) {
+        lastMicPct = micPct;
+        if (fillMic) fillMic.style.transform = `scaleX(${micPct / 100})`;
+        if (dbgMic) dbgMic.innerText = `${micPct}%`;
+      }
     }
+  } finally {
+    audioPollInFlight = false;
   }
 }
 

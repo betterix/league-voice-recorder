@@ -812,9 +812,11 @@ body {
 
 .meter-fill {
   height: 100%;
-  width: 0%;
+  width: 100%;
   border-radius: 3px;
-  transition: width 0.08s ease-out;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.08s ease-out;
 }
 
 .meter-fill.app {

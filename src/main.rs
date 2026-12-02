@@ -81,6 +81,9 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for AppLogLayer {
             }
             if !pushed {
                 if let Ok(mut q) = self.queue.lock() {
+                    if q.len() >= 500 {
+                        q.drain(..100);
+                    }
                     q.push(entry);
                 }
             }
@@ -160,7 +163,7 @@ impl Default for AppState {
 
         tokio::spawn(async move {
             while !stop_preview_loop.load(Ordering::Relaxed) {
-                if !rec_active_clone.load(Ordering::Relaxed) {
+                if !DORMANT_PREWARM.load(Ordering::Relaxed) && !rec_active_clone.load(Ordering::Relaxed) {
                     let peaks = {
                         if let Ok(cap) = prev_cap_clone.lock() {
                             cap.get_peaks()
@@ -172,7 +175,7 @@ impl Default for AppState {
                         *lk = peaks;
                     }
                 }
-                tokio::time::sleep(tokio::time::Duration::from_millis(40)).await;
+                tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
             }
         });
 
@@ -2418,7 +2421,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(handle) = maybe_handle {
                 use tauri::Manager;
                 let overlay_enabled = hud_sync_state.hud_overlay_enabled.load(Ordering::SeqCst);
-                if !overlay_enabled {
+                let is_rec = hud_sync_state.rec_active.load(Ordering::SeqCst);
+                let is_rep = hud_sync_state.rep_active.load(Ordering::SeqCst);
+                let rec_stat = hud_sync_state.rec_status.lock().map(|s| s.0.clone()).unwrap_or_default();
+                let rep_stat = hud_sync_state.rep_status.lock().map(|s| s.0.clone()).unwrap_or_default();
+
+                let is_saving = rec_stat == "SAVING" || rec_stat == "SAVED";
+                let is_match_live = is_rec && !is_saving && (rec_stat == "RECORDING" || rec_stat == "PAUSED");
+                let is_replay_live = is_rep && !is_saving && (rep_stat == "SYNCING" || rep_stat == "PAUSED" || (rep_stat == "WATCHING" && LcuCredentials::is_game_process_running()));
+                let should_be_active = is_match_live || is_replay_live;
+
+                // Destroy overlay WebView2 process when disabled or completely idle to save RAM/GPU
+                if !overlay_enabled || !should_be_active {
                     if handle.get_webview_window("overlay").is_some() {
                         destroy_overlay_window(&handle);
                     }
@@ -2439,17 +2453,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Ok(hwnd) = win.hwnd() {
                         OVERLAY_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
                     }
-
-                    let is_rec = hud_sync_state.rec_active.load(Ordering::SeqCst);
-                    let is_rep = hud_sync_state.rep_active.load(Ordering::SeqCst);
-                    let rec_stat = hud_sync_state.rec_status.lock().map(|s| s.0.clone()).unwrap_or_default();
-                    let rep_stat = hud_sync_state.rep_status.lock().map(|s| s.0.clone()).unwrap_or_default();
-
-                    let is_saving = rec_stat == "SAVING" || rec_stat == "SAVED";
-                    let is_match_live = is_rec && !is_saving && (rec_stat == "RECORDING" || rec_stat == "PAUSED");
-                    let is_replay_live = is_rep && !is_saving && (rep_stat == "SYNCING" || rep_stat == "PAUSED" || (rep_stat == "WATCHING" && LcuCredentials::is_game_process_running()));
-
-                    let should_be_active = is_match_live || is_replay_live;
 
                     if should_be_active && is_league_foreground() {
                         let is_vis = win.is_visible().unwrap_or(false);
@@ -2577,8 +2580,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_background_color(Some(tauri::webview::Color(11, 17, 32, 255)));
-                if !DORMANT_PREWARM.load(Ordering::SeqCst) {
-                    let _ = window.show();
+                if DORMANT_PREWARM.load(Ordering::SeqCst) {
+                    let _ = window.hide();
                 }
 
                 #[cfg(windows)]
