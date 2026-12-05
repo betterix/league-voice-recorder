@@ -1,6 +1,6 @@
 # System Architecture
 
-The **League Voice Recorder & Replay Synchronizer** is engineered in native **Rust 2024** and **Tauri v2** for Windows 10/11 x64. It delivers zero-latency WASAPI hardware audio loopback capture, sample-accurate match clock synchronization, and native headless audio replay locking while maintaining a flat ~38 MB memory footprint with 0% idle CPU overhead.
+The **League Voice Recorder & Replay Synchronizer** is engineered in native **Rust 2024** and **gpui-kit / gpui-fast** (Direct3D 11) for Windows 10/11 x64. It delivers zero-latency WASAPI hardware audio loopback capture, sample-accurate match clock synchronization, and native headless audio replay locking while maintaining a low memory footprint with ~0% idle CPU overhead.
 
 ---
 
@@ -8,7 +8,7 @@ The **League Voice Recorder & Replay Synchronizer** is engineered in native **Ru
 
 ```mermaid
 flowchart TD
-    subgraph UI_Layer ["Desktop UI Layer (Tauri v2 + WebView2)"]
+    subgraph UI_Layer ["Desktop UI Layer (gpui-kit + gpui-fast Direct3D 11)"]
         GUI["Custom Dark-Mode Frontend (HTML5 / CSS / Vanilla JS)"]
         RecBtn["🔴 Start/Stop Recording Watcher"]
         RepBtn["▶ Start/Stop Replay Auto-Sync"]
@@ -79,8 +79,8 @@ flowchart TD
 
 ## 2. Core Subsystems
 
-### 2.1 UI Layer (Tauri v2 + WebView2)
-- **Zero-Node Desktop Frontend**: Built with pure semantic HTML5, modern CSS3 variables (Hextech dark design system), and vanilla ES6+ JavaScript. No Node.js runtime or Chromium overhead at runtime; runs directly on the native Windows Evergreen WebView2 runtime.
+### 2.1 UI Layer (gpui-kit + gpui-fast)
+- **Pure Rust GPU-Accelerated UI**: Built in `src/ui/` with `gpui-kit` and `gpui-fast` (Direct3D 11 + `fxc.exe` pre-compiled HLSL shaders), using the Hextech Dark/Light design system (`src/ui/theme.rs`). Zero Node.js, Electron, or WebView2 runtime overhead.
 - **Window Architecture**:
   - `main`: Primary desktop window (1100x960, resizable, auto-centered on launch).
   - `overlay`: Floating in-game HUD overlay (350x76, borderless, transparent, always-on-top).
@@ -115,8 +115,8 @@ flowchart TD
 | Layer | Technology | Purpose |
 |---|---|---|
 | **Language** | Rust 2024 (x86_64-pc-windows-gnu) | Core system engine, zero-cost memory safety |
-| **Framework** | Tauri v2.0 | Native desktop application framework & IPC bridge |
-| **GUI Runtime** | Microsoft Edge WebView2 | High-performance Windows rendering engine |
+| **Framework** | gpui-kit + gpui-fast | Native GPU-accelerated Rust UI framework |
+| **GUI Runtime** | Direct3D 11 (`fxc.exe` HLSL) | Native Windows hardware-accelerated rendering |
 | **Audio Capture** | CPAL 0.18 + WASAPI | Native Windows Process Loopback & Microphones |
 | **Audio Encoding** | `rusty_mp3` | Zero-dependency pure Rust MP3 encoding |
 | **Replay Playback** | Rodio 0.23 | Native in-process audio decode & timeline sync |

@@ -1,6 +1,6 @@
-# IPC & Tauri Command Reference
+# Backend & State API Reference
 
-League Voice Recorder uses Tauri v2's type-safe inter-process communication (IPC) channel. All communication between the frontend webview and the native Rust backend is executed through asynchronously invoked Tauri commands.
+League Voice Recorder runs its UI and backend in a single native Rust process (`src/ui/` + `src/app_backend.rs`). The GPUI views interact with `AppState` and `app_backend` async/sync functions directly using shared `Arc` state and Tokio background tasks.
 
 ---
 

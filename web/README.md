@@ -20,7 +20,7 @@
 ## ✨ Features of the Website
 
 - 🎮 **Hextech Esports Aesthetic**: Deep Obsidian Void backgrounds, Hextech Gold gradients, and Zaun Magic Cyan glowing accents with dynamic interactive particle animations.
-- 🧪 **Live Desktop App Simulator**: An interactive in-browser replica of the native Tauri v2 desktop interface:
+- 🧪 **Live Desktop App Simulator**: An interactive in-browser replica of the native desktop interface:
   - Working **Start/Stop Recording Watcher** cycle with match launch simulation.
   - Responsive **audio VU meters** for Discord loopback and player microphone.
   - Interactive **Discord Mute Test button** demonstrating real-time silence byte injection without timeline desync.

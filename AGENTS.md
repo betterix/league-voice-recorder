@@ -1,6 +1,6 @@
 # AGENTS.md — League Voice Recorder Architecture & Operations Manual
 
-Welcome to the **League Voice Recorder** developer and AI agent manual. This document explains the architecture, data flows, APIs, operational nuances, and engineering invariants of the native Rust + Tauri v2 implementation.
+Welcome to the **League Voice Recorder** developer and AI agent manual. This document explains the architecture, data flows, APIs, operational nuances, and engineering invariants of the native Rust + **gpui-kit / gpui-fast** (Direct3D 11) implementation.
 
 ---
 
@@ -13,8 +13,8 @@ This project solves two primary problems:
 2. **Automated Replay Audio Synchronization (`src/replay/`)**: When the user opens any `.rofl` replay in the League client, it detects the running replay, parses the Game ID from the file name, locates the matching `<GameID>.mp3`, and plays the audio via the embedded Rodio audio engine while continuously synchronizing playback time and playback speed (0.5x, 1x, 2x, 4x, etc.) with the League replay playback API.
 
 The project provides:
-- A modern desktop GUI built with **Tauri v2** and vanilla HTML/CSS/JS with zero heavy frontend framework bloat.
-- An in-game floating HUD overlay (`ui/overlay.html`) supporting click-through transparency (`WS_EX_TRANSPARENT`), native window dragging, and dual visualization modes.
+- A modern GPU-accelerated desktop GUI built with **gpui-kit** (`gpui-fast` Direct3D 11 + `fxc.exe` pre-compiled HLSL shaders) in pure Rust with zero WebView2/Node.js overhead.
+- An in-game floating HUD overlay (`src/ui/overlay_window.rs`) supporting selective Win32 click-through transparency (`WS_EX_TRANSPARENT`), native window dragging, and dual GradeX visualization modes.
 - System tray minimization with native Windows alerts (`MessageBeep`, balloon notifications).
 
 ---
@@ -24,13 +24,14 @@ The project provides:
 ```text
 league-voice-recorder/
 │
-├── Cargo.toml               # Rust dependencies (Rust 2024 Edition), workspace profile, and Tauri features
-├── tauri.conf.json          # Tauri v2 application configuration, multi-window definitions
+├── Cargo.toml               # Rust dependencies (Rust 2024 Edition), workspace profile, and gpui-kit features
+├── build.rs                 # Win32 Common-Controls v6 manifest & icon embedding
 ├── installer.nsi            # NSIS Modern Setup Wizard script (Unicode, x64, autostart, uninstall)
 │
 ├── src/                     # Core Native Rust Application Engine
-│   ├── main.rs              # Application entrypoint, Tauri commands, system tray setup
+│   ├── main.rs              # Application entrypoint, gpui-kit window lifecycle, system tray & overlay coordinator
 │   ├── lib.rs               # Library root exporting modules for unit and integration tests
+│   ├── app_backend.rs       # Shared AppState, Win32 hooks, audio/cloud/updater backend bridges
 │   │
 │   ├── audio/               # Hardware Audio Capture & Streaming Engine
 │   │   ├── mod.rs           # Module exports & shared audio types
@@ -81,11 +82,12 @@ league-voice-recorder/
 │   └── i18n/                # Embedded Localization
 │       └── mod.rs           # Zero-overhead embedded JSON translations (English & Hungarian)
 │
-├── ui/                      # Tauri Frontend Webview Layer
-│   ├── index.html           # Desktop application interface, voice player modal & onboarding tour
-│   ├── style.css            # Hextech Dark/Light esports design system & spotlight walkthrough
-│   ├── app.js               # Reactive state bindings, event listeners, Tauri IPC calls
-│   └── overlay.html         # Borderless floating HUD with GradeX waveform canvas
+├── ui/                      # Native gpui-kit / gpui-fast Frontend Layer (src/ui/)
+│   ├── mod.rs               # UI module exports
+│   ├── theme.rs             # Hextech Dark/Light color palette
+│   ├── main_window.rs       # Desktop application interface, voice player modal, walkthrough & settings
+│   ├── overlay_window.rs    # Borderless 350x76 floating HUD with 60 FPS GradeX waveforms
+│   └── toast_window.rs      # Bottom-right system tray minimize notification toast
 │
 ├── docs/                    # Exhaustive Architectural Documentation
 │   ├── architecture.md      # System architecture, memory model, and tech stack
@@ -148,8 +150,8 @@ league-voice-recorder/
   - **Recorder HUD Mode**: Pulsing REC pill, match timer, dual-channel audio visualizers using 24-step GradeX harmonic modulation.
   - **Replay HUD Mode**: Needle waveform canvas tracking playback progress, interactive volume slider, and playback status pill.
 - **Anti-Bleed Focus Isolation**: Overlay is only visible when actively recording or syncing AND `League of Legends.exe` is the active foreground window. Alt-tabbing hides it immediately.
-- **Dynamic Process Lifecycle & 0-FPS Idle Rendering**: When `hud_overlay_enabled` is `false`, the `"overlay"` WebView2 window is closed/destroyed (`destroy_overlay_window`) so its renderer process is removed from memory until re-enabled or previewed. While hidden, `ui/overlay.html` pauses rendering at **0 FPS** and slows sync polling to `500ms`.
-- **Native Dragging & Click-Through**: Supports Windows `WS_EX_TRANSPARENT` for complete click-through into the game, while preserving dedicated hit targets for the lock toggle and volume slider.
+- **Dynamic Process Lifecycle**: When `hud_overlay_enabled` is `false` (and not previewing), the `"overlay"` GPUI window is closed (`window.remove_window()`) so zero GPU/CPU resources are used until re-enabled or previewed.
+- **Native Dragging & Selective Click-Through**: Supports Windows `WS_EX_TRANSPARENT` for complete click-through into the game, while dynamically clearing `WS_EX_TRANSPARENT` over the lock toggle and (in Replay mode) the interactive volume slider, and blocking right-click context menus.
 
 ### 3.4 System Tray (`src/tray/`, `src/main.rs`)
 - Left-click toggles app window visibility.

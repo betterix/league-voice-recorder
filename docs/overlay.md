@@ -2,7 +2,7 @@
 
 The League Voice Recorder includes a hardware-accelerated, transparent, floating in-game Heads-Up Display (HUD) overlay designed specifically for esports scrimmages and replay reviews.
 
-The overlay runs inside a dedicated lightweight Tauri secondary webview window (`overlay`), floating topmost (`WS_EX_TOPMOST`) over *League of Legends* without drawing attention away from gameplay.
+The overlay runs inside a dedicated lightweight GPUI popup window (`src/ui/overlay_window.rs`), floating topmost (`HWND_TOPMOST`) over *League of Legends* without drawing attention away from gameplay.
 
 ---
 
@@ -73,9 +73,9 @@ flowchart TD
     Foreground -- "No (Alt-Tabbed / Desktop)" --> Hide
 ```
 
-1. **Dynamic WebView2 Lifecycle & Pre-Warming**:
-   - When `hud_overlay_enabled` is `true`, the overlay webview is created and pre-warmed on launch, remaining hidden (`win.hide()`) at **0 FPS** throughout Lobby and ChampSelect.
-   - When `hud_overlay_enabled` is `false`, the `"overlay"` WebView2 window is closed/destroyed (`destroy_overlay_window`) so its renderer process is completely removed from memory (and recreated on demand if re-enabled or previewed in Settings).
+1. **On-Demand GPUI Overlay Lifecycle**:
+   - The overlay window is only spawned when actively recording/syncing (with `hud_overlay_enabled == true` and League in the foreground) or when previewing in Settings.
+   - When `hud_overlay_enabled` is `false` (and not previewing), the overlay window is closed (`window.remove_window()`) so zero GPU/CPU resources are used until re-enabled or previewed.
 2. **Instant Loading Screen Launch**:
    - The exact moment `League of Legends.exe` appears in the foreground, the overlay becomes visible and begins rendering (30 FPS active, 3 FPS silent/paused via `setTimeout`-gated `requestAnimationFrame`).
 3. **Alt-Tab Smart Isolation**:
@@ -96,7 +96,7 @@ flowchart TD
 
 ### 4.2 Unlocked Drag Mode (`hud_locked = false`)
 - Users can left-click anywhere on the HUD background to move the window across any monitor.
-- Mouse movement uses Tauri's native window dragging (`data-tauri-drag-region`), hooking directly into the Windows OS window manager for butter-smooth movement across high-refresh-rate displays.
+- Mouse movement uses GPUI's native `window.start_window_move()`, hooking directly into the Windows OS window manager for butter-smooth movement across high-refresh-rate displays, while right-click events are blocked via `install_overlay_window_hook`.
 - Right-clicking in unlocked mode is completely ignored (no disruptive popup menus).
 - Dedicated interactive buttons:
   - **Lock Toggle (`#lock-hit`)**: Instantly locks the HUD in place and activates click-through mode.

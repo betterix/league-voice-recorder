@@ -821,7 +821,7 @@
           <!-- Panel 2: Zero Prerequisites -->
           <div class="setup-tab-panel" id="setup-panel-winget">
             <h3 style="font-size: 1.4rem; color: #fff; margin-bottom: 12px;">Zero External Prerequisites (Pure Native Rust)</h3>
-            <p>League Voice Recorder is built entirely in native Rust 2024 and Tauri v2. Unlike other recorders, it does NOT require VLC Media Player, Python, FFmpeg, virtual audio cables (Voicemeeter), or audio drivers. Everything is compiled directly into a self-contained, high-performance desktop application.</p>
+            <p>League Voice Recorder is built entirely in native Rust 2024 and <strong>gpui-kit / gpui-fast</strong> (Direct3D 11). Unlike other recorders, it does NOT require WebView2, VLC Media Player, Python, FFmpeg, virtual audio cables (Voicemeeter), or audio drivers. Everything is compiled directly into a self-contained, high-performance desktop application.</p>
 
             <div class="code-box">
               <div class="code-box-header">
@@ -892,7 +892,7 @@ EnableReplayApi=1</code></pre>
           <!-- Panel 5: Build from Source -->
           <div class="setup-tab-panel" id="setup-panel-source">
             <h3 style="font-size: 1.4rem; color: #fff; margin-bottom: 12px;">Build Directly from Rust Source</h3>
-            <p>Built with Rust 2024 Edition and Tauri v2. Requires standard Rust (rustup) and Node.js for frontend assets.</p>
+            <p>Built with Rust 2024 Edition and gpui-kit (Direct3D 11). Requires standard Rust (rustup) and Windows 10/11 SDK (<code>fxc.exe</code>) for release shader compilation.</p>
 
             <div class="code-box">
               <div class="code-box-header">
