@@ -6,12 +6,12 @@ The **League Voice Recorder** team takes security and player safety seriously. T
 
 ## Supported Versions
 
-Only the current native Rust release (`0.6.x`) is maintained. All previous legacy Python releases are permanently deprecated and unsupported.
+Only the current native Rust release (`0.7.x`) is maintained. All previous releases are permanently deprecated and unsupported.
 
 | Version | Supported | Status |
 | :--- | :---: | :--- |
-| `0.6.x` | :white_check_mark: | **Current Active Release (Only Maintained Version)** |
-| `< 0.6.7` | :x: | **End of Life (Legacy, Unsupported & No Maintenance)** |
+| `0.7.x` | :white_check_mark: | **Current Active Release (Only Maintained Version)** |
+| `< 0.7.0` | :x: | **End of Life (Legacy, Unsupported & No Maintenance)** |
 
 ---
 
