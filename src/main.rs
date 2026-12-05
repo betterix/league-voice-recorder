@@ -66,6 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app_state = state.clone();
     let app_tokio = tokio_handle.clone();
+    let _rt_guard = rt.enter();
 
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);

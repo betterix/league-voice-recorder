@@ -96,6 +96,7 @@ pub struct AppState {
     pub active_game_patch: Arc<Mutex<Option<String>>>,
     pub update_progress: Arc<Mutex<Option<DownloadProgress>>>,
     pub shutdown_signal: Arc<AtomicBool>,
+    pub tokio_handle: tokio::runtime::Handle,
 }
 
 impl Default for AppState {
@@ -157,6 +158,7 @@ impl Default for AppState {
             active_game_patch: Arc::new(Mutex::new(None)),
             update_progress: Arc::new(Mutex::new(None)),
             shutdown_signal,
+            tokio_handle: tokio::runtime::Handle::current(),
         }
     }
 }
@@ -179,6 +181,9 @@ impl AppState {
     pub fn start_recording(&self) {
         if self.rec_active.load(Ordering::SeqCst) {
             return;
+        }
+        if self.rep_active.load(Ordering::SeqCst) {
+            self.stop_replay();
         }
         self.rec_stop.store(false, Ordering::SeqCst);
         self.rec_active.store(true, Ordering::SeqCst);
@@ -209,7 +214,7 @@ impl AppState {
         let patch_sig = self.active_game_patch.clone();
 
         if let Ok(cfg) = AppConfig::load() {
-            tokio::spawn(async move {
+            self.tokio_handle.spawn(async move {
                 let recorder = LeagueRecorder::new(cfg);
                 recorder.run_watcher_loop(
                     stop_sig,
@@ -261,6 +266,9 @@ impl AppState {
         if self.rep_active.load(Ordering::SeqCst) {
             return;
         }
+        if self.rec_active.load(Ordering::SeqCst) {
+            self.stop_recording();
+        }
         self.rep_stop.store(false, Ordering::SeqCst);
         self.rep_active.store(true, Ordering::SeqCst);
         if let Ok(mut st) = self.rep_status.lock() {
@@ -283,7 +291,7 @@ impl AppState {
         let time_sink = self.replay_time.clone();
 
         if let Ok(cfg) = AppConfig::load() {
-            tokio::spawn(async move {
+            self.tokio_handle.spawn(async move {
                 let synchronizer = ReplaySynchronizer::new(cfg);
                 synchronizer.run_sync_watcher(
                     stop_sig,

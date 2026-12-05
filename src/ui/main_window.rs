@@ -1185,6 +1185,8 @@ impl MainWindowView {
                                 } else {
                                     this.state.start_recording();
                                 }
+                                this.is_recording = this.state.rec_active.load(std::sync::atomic::Ordering::SeqCst);
+                                this.is_replay_sync = this.state.rep_active.load(std::sync::atomic::Ordering::SeqCst);
                                 cx.notify();
                             })),
                     )
@@ -1320,6 +1322,8 @@ impl MainWindowView {
                                 } else {
                                     this.state.start_replay();
                                 }
+                                this.is_recording = this.state.rec_active.load(std::sync::atomic::Ordering::SeqCst);
+                                this.is_replay_sync = this.state.rep_active.load(std::sync::atomic::Ordering::SeqCst);
                                 cx.notify();
                             })),
                     )
