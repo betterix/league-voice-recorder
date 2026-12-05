@@ -14,8 +14,15 @@ if /i "%~1"=="clean" (
     cargo clean
 )
 
-echo [1/3] Building release binary with Cargo (LTO ^& Size Optimized)...
-cargo build --release
+where fxc.exe >nul 2>nul
+if errorlevel 1 (
+    for /f "delims=" %%F in ('dir /b /s "C:\Program Files (x86)\Windows Kits\10\bin\fxc.exe" 2^>nul') do (
+        echo %%F | findstr /i "\\x64\\" >nul && set "GPUI_FXC_PATH=%%F"
+    )
+)
+
+echo [1/4] Building release binary with Cargo (LTO ^& Size Optimized)...
+cargo build --release --bin league-voice-recorder
 if %ERRORLEVEL% NEQ 0 (
     echo [ERROR] Cargo release build failed!
     pause

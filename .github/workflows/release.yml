@@ -55,8 +55,13 @@ jobs:
           cargo test --lib -- --test-threads=1
 
       - name: ⚙️ Compile Windows Release Binary
+        shell: pwsh
         run: |
-          cargo build --release
+          $fxc = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\fxc.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1 -ExpandProperty FullName
+          if ($fxc) {
+            "GPUI_FXC_PATH=$fxc" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+          cargo build --release --bin league-voice-recorder
 
       - name: 🎁 Assemble Distribution Package
         shell: pwsh
@@ -80,11 +85,7 @@ jobs:
             exit 1
           }
 
-          # Copy support assets, license, readme, WebView2Loader
-          if (Test-Path "assets\WebView2Loader.dll") {
-            Copy-Item -Path "assets\WebView2Loader.dll" -Destination "dist\LeagueVoiceRecorder\WebView2Loader.dll" -Force
-            Copy-Item -Path "assets\WebView2Loader.dll" -Destination "dist\WebView2Loader.dll" -Force
-          }
+          # Copy support assets, license, readme
           if (Test-Path "LICENSE") {
             Copy-Item -Path "LICENSE" -Destination "dist\LeagueVoiceRecorder\LICENSE" -Force
           }
