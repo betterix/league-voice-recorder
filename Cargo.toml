@@ -22,13 +22,16 @@ sha2 = "0.11"
 hmac = "0.13"
 rodio = "0.23"
 cpal = "0.18"
-wasapi = "0.27"
+wasapi = "0.28"
 rusty_mp3 = "1.2"
-tauri = { version = "2.13", features = ["tray-icon", "image-png", "image-ico"] }
-tauri-plugin-single-instance = "2.5"
+gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "component", "assets", "web-threads"] }
+tray-icon = "0.28"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+rfd = "0.18"
+raw-window-handle = "0.6"
 
 [build-dependencies]
-tauri-build = "2.8"
+winresource = "0.1"
 
 [profile.dev]
 opt-level = 0
@@ -42,7 +45,7 @@ opt-level = 1
 [profile.release]
 opt-level = 3
 lto = "thin"
-codegen-units = 16
+codegen-units = 1
 panic = "unwind"
 strip = "none"
 debug = false
