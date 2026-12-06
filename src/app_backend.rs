@@ -94,6 +94,7 @@ pub struct AppState {
     pub hud_overlay_enabled: Arc<AtomicBool>,
     pub base_game_time: Arc<Mutex<Option<String>>>,
     pub active_game_patch: Arc<Mutex<Option<String>>>,
+    pub active_champion: Arc<Mutex<Option<String>>>,
     pub update_progress: Arc<Mutex<Option<DownloadProgress>>>,
     pub shutdown_signal: Arc<AtomicBool>,
     pub tokio_handle: tokio::runtime::Handle,
@@ -156,6 +157,7 @@ impl Default for AppState {
             hud_overlay_enabled: Arc::new(AtomicBool::new(initial_cfg.hud_overlay_enabled)),
             base_game_time: Arc::new(Mutex::new(None)),
             active_game_patch: Arc::new(Mutex::new(None)),
+            active_champion: Arc::new(Mutex::new(None)),
             update_progress: Arc::new(Mutex::new(None)),
             shutdown_signal,
             tokio_handle: tokio::runtime::Handle::current(),
@@ -201,6 +203,9 @@ impl AppState {
         if let Ok(mut bt) = self.base_game_time.lock() {
             *bt = None;
         }
+        if let Ok(mut ch) = self.active_champion.lock() {
+            *ch = None;
+        }
         self.log("🔴 Recording Watcher started. Polling League client LiveData (:2999)...");
 
         let stop_sig = self.rec_stop.clone();
@@ -212,6 +217,7 @@ impl AppState {
         let prev_cap_sig = self.preview_capture.clone();
         let base_time_sig = self.base_game_time.clone();
         let patch_sig = self.active_game_patch.clone();
+        let champ_sig = self.active_champion.clone();
 
         if let Ok(cfg) = AppConfig::load() {
             self.tokio_handle.spawn(async move {
@@ -224,8 +230,12 @@ impl AppState {
                     Some(muted_sig),
                     Some(base_time_sig),
                     Some(patch_sig),
+                    Some(champ_sig.clone()),
                 ).await;
                 active_sig.store(false, Ordering::SeqCst);
+                if let Ok(mut ch) = champ_sig.lock() {
+                    *ch = None;
+                }
                 if let Ok(mut st) = rec_status_sig.lock() {
                     *st = ("IDLE".to_string(), "".to_string());
                 }
@@ -253,6 +263,9 @@ impl AppState {
         }
         if let Ok(mut bt) = self.base_game_time.lock() {
             *bt = None;
+        }
+        if let Ok(mut ch) = self.active_champion.lock() {
+            *ch = None;
         }
         let mic_name = AppConfig::load().ok().map(|c| c.mic_device_name).unwrap_or_default();
         let target = if mic_name.is_empty() || mic_name == "default" { None } else { Some(mic_name) };
@@ -434,6 +447,18 @@ pub struct RecordingItem {
     pub cloud_status: String, // "local", "synced", "remote"
     pub is_outdated: bool,
     pub meta_line: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PovRecordingItem {
+    pub filename: String,
+    pub file_path: std::path::PathBuf,
+    pub game_id: String,
+    pub champion: String,
+    pub size_str: String,
+    pub date_str: String,
+    pub has_remote_mp3: bool,
+    pub pov_uploaded: bool,
 }
 
 static RECORDINGS_META_CACHE: OnceLock<Mutex<HashMap<String, (u64, u64, ScrimMetadata)>>> = OnceLock::new();
@@ -689,13 +714,14 @@ pub async fn save_recording_metadata_async(
             let match_date = if metadata.recorded_at.trim().is_empty() { None } else { Some(metadata.recorded_at.trim()) };
             let patch = if metadata.game_patch.trim().is_empty() { None } else { Some(metadata.game_patch.trim()) };
 
+            let match_data = load_local_match_data(&cfg.record_folder, &game_id);
             if let Ok(Some(_)) = client.get_recording(&game_id).await {
                 match client.update_recording_metadata(&game_id, team_tag, notes, match_date).await {
                     Ok(_) => state.log(&format!("☁️ Synced updated metadata for {} to backend (PATCH).", game_id)),
                     Err(e) => state.log(&format!("⚠️ Local metadata saved, but cloud PATCH failed for {}: {}", game_id, e)),
                 }
             } else {
-                match client.upload_recording(&game_id, &path, team_tag, notes, patch).await {
+                match client.upload_recording(&game_id, &path, team_tag, notes, patch, match_date, match_data.as_deref()).await {
                     Ok(_) => state.log(&format!("⬆ Uploaded {}.mp3 with metadata to remote server.", game_id)),
                     Err(e) => state.log(&format!("⚠️ Local metadata saved, but upload failed for {}: {}", game_id, e)),
                 }
@@ -815,6 +841,15 @@ pub fn stop_playback_sync(state: &AppState) {
     }
 }
 
+pub fn load_local_match_data(record_folder: &std::path::Path, game_id: &str) -> Option<String> {
+    let md_path = record_folder.join("match_data").join(format!("{}.json", game_id.trim()));
+    let meta = std::fs::metadata(&md_path).ok()?;
+    if meta.len() == 0 || meta.len() >= 10 * 1024 * 1024 {
+        return None;
+    }
+    std::fs::read_to_string(&md_path).ok()
+}
+
 pub fn delete_recording_sync(filename: &str, state: &AppState) -> Result<(), String> {
     if let Ok(cfg) = AppConfig::load() {
         let path = cfg.record_folder.join(filename);
@@ -822,6 +857,16 @@ pub fn delete_recording_sync(filename: &str, state: &AppState) -> Result<(), Str
             std::fs::remove_file(&path).map_err(|e| e.to_string())?;
             if let Ok(mut cache) = recordings_meta_cache().lock() {
                 cache.remove(filename);
+            }
+            let gid = std::path::Path::new(filename)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            if !gid.is_empty() {
+                let md_path = cfg.record_folder.join("match_data").join(format!("{}.json", gid));
+                if md_path.exists() {
+                    let _ = std::fs::remove_file(&md_path);
+                }
             }
             state.log(&format!("🗑 Deleted recording: {}", filename));
         }
@@ -877,6 +922,7 @@ pub struct TelemetryDto {
     pub base_time: String,
     pub game_id: String,
     pub game_patch: String,
+    pub active_champion: String,
     pub replay_file: String,
     pub replay_time: String,
     pub player_time: String,
@@ -952,6 +998,7 @@ pub fn get_telemetry_sync(state: &AppState) -> TelemetryDto {
     let clk = state.match_time.lock().map(|g| g.clone()).unwrap_or(None);
     let base_time_val = state.base_game_time.lock().map(|g| g.clone()).unwrap_or(None).unwrap_or_else(|| "00:00".to_string());
     let patch_val = state.active_game_patch.lock().map(|g| g.clone()).unwrap_or(None).unwrap_or_else(|| "—".to_string());
+    let champ_val = state.active_champion.lock().map(|g| g.clone()).unwrap_or(None).unwrap_or_else(|| "—".to_string());
 
     let (match_state, game_time, base_time, game_id, game_patch) = if rec_active {
         match rec_stat.0.as_str() {
@@ -1087,6 +1134,7 @@ pub fn get_telemetry_sync(state: &AppState) -> TelemetryDto {
         base_time,
         game_id,
         game_patch,
+        active_champion: champ_val,
         replay_file,
         replay_time,
         player_time,
@@ -1372,10 +1420,196 @@ pub async fn cloud_upload_recording_async(game_id: String, state: Arc<AppState>)
         return Ok("Metadata updated on server".to_string());
     }
 
+    let mut match_data = load_local_match_data(&cfg.record_folder, &game_id);
+    if match_data.is_none() {
+        if let Some(creds) = LcuCredentials::find_active() {
+            if let Some(eog_json) = creds.get_eog_stats_block().await {
+                if let Ok(pretty) = serde_json::to_string_pretty(&eog_json) {
+                    if pretty.len() < 10 * 1024 * 1024 {
+                        let md_dir = cfg.record_folder.join("match_data");
+                        let _ = std::fs::create_dir_all(&md_dir);
+                        let _ = std::fs::write(md_dir.join(format!("{}.json", game_id.trim())), &pretty);
+                        match_data = Some(pretty);
+                    }
+                }
+            }
+        }
+    }
+
     state.log(&format!("⬆ Uploading {}.mp3 to remote server...", game_id));
-    let res = client.upload_recording(&game_id, &file_path, team_tag, notes, patch).await?;
+    let res = client.upload_recording(&game_id, &file_path, team_tag, notes, patch, match_date, match_data.as_deref()).await?;
     let msg = res.get("message").and_then(|m| m.as_str()).unwrap_or("Uploaded successfully");
     state.log(&format!("✓ {}: {}.mp3", msg, game_id));
+    Ok(msg.to_string())
+}
+
+fn pov_uploaded_cache_path() -> std::path::PathBuf {
+    AppConfig::config_path()
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("pov_uploaded_cache.json")
+}
+
+fn load_pov_uploaded_cache() -> HashSet<String> {
+    let path = pov_uploaded_cache_path();
+    let Ok(bytes) = std::fs::read(&path) else {
+        return HashSet::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn mark_pov_uploaded_cache(filename: &str) {
+    let mut set = load_pov_uploaded_cache();
+    set.insert(filename.to_string());
+    let path = pov_uploaded_cache_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_vec(&set) {
+        let _ = std::fs::write(&path, json);
+    }
+}
+
+pub fn parse_pov_filename(stem: &str) -> (String, String) {
+    let mut base = stem.trim();
+    // Strip collision counter suffix like "_1" if present
+    if let Some((left, right)) = base.rsplit_once('_') {
+        if !right.is_empty() && right.chars().all(|c| c.is_ascii_digit()) && left.contains('_') {
+            base = left;
+        }
+    }
+    if let Some((gid, champ)) = base.rsplit_once('_') {
+        (gid.trim().to_string(), champ.trim().to_string())
+    } else {
+        (base.to_string(), "Unknown".to_string())
+    }
+}
+
+pub fn get_pov_recordings_sync(remote_items: &[CloudRecordingDto]) -> Vec<PovRecordingItem> {
+    let pov_dir = AppConfig::load()
+        .map(|c| c.record_folder.join("pov_record"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("recordings").join("pov_record"));
+
+    let Ok(entries) = std::fs::read_dir(&pov_dir) else {
+        return Vec::new();
+    };
+
+    let remote_ids: HashSet<String> = remote_items
+        .iter()
+        .map(|r| r.game_id.trim().to_string())
+        .collect();
+    let mut uploaded_cache = load_pov_uploaded_cache();
+    let mut cache_pruned = false;
+
+    let mut items_with_mtime: Vec<(u64, PovRecordingItem)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(fname) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+            continue;
+        };
+        if fname.starts_with(".tmp_pov_") {
+            continue;
+        }
+        let is_mp4 = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("mp4"))
+            .unwrap_or(false);
+        if !is_mp4 {
+            continue;
+        }
+
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let (game_id, champion) = parse_pov_filename(stem);
+
+        let (size_bytes, mtime_secs) = entry
+            .metadata()
+            .map(|m| {
+                let mt = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                (m.len(), mt)
+            })
+            .unwrap_or((0, 0));
+
+        let size_mb = size_bytes as f64 / (1024.0 * 1024.0);
+        let size_str = if size_mb >= 1024.0 {
+            format!("{:.2} GB", size_mb / 1024.0)
+        } else {
+            format!("{:.1} MB", size_mb)
+        };
+        let date_str = chrono::DateTime::from_timestamp(mtime_secs as i64, 0)
+            .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| "—".to_string());
+
+        let has_remote_mp3 = !game_id.is_empty() && remote_ids.contains(&game_id);
+        let pov_uploaded = if has_remote_mp3 {
+            uploaded_cache.contains(&fname)
+        } else {
+            if uploaded_cache.remove(&fname) {
+                cache_pruned = true;
+            }
+            false
+        };
+
+        items_with_mtime.push((
+            mtime_secs,
+            PovRecordingItem {
+                filename: fname,
+                file_path: path,
+                game_id,
+                champion,
+                size_str,
+                date_str,
+                has_remote_mp3,
+                pov_uploaded,
+            },
+        ));
+    }
+
+    if cache_pruned {
+        let path = pov_uploaded_cache_path();
+        if let Ok(json) = serde_json::to_vec(&uploaded_cache) {
+            let _ = std::fs::write(&path, json);
+        }
+    }
+
+    items_with_mtime.sort_by(|a, b| b.0.cmp(&a.0));
+    items_with_mtime.into_iter().map(|(_, item)| item).collect()
+}
+
+pub fn delete_pov_recording_sync(file_path: &std::path::Path) -> Result<(), String> {
+    std::fs::remove_file(file_path).map_err(|e| format!("Failed to delete POV file: {}", e))
+}
+
+pub async fn cloud_upload_pov_async(
+    game_id: String,
+    champion: String,
+    file_path: std::path::PathBuf,
+    state: Arc<AppState>,
+) -> Result<String, String> {
+    let cfg = AppConfig::load().map_err(|e| e.to_string())?;
+    if cfg.remote_server_url.is_empty() || cfg.remote_api_key.is_empty() {
+        return Err("Server URL and API key must be configured in Settings.".to_string());
+    }
+    let fname = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("pov.mp4")
+        .to_string();
+
+    let client = CloudSyncClient::new(&cfg.remote_server_url, &cfg.remote_api_key);
+    state.log(&format!("⬆ Uploading POV {} ({} • Game #{}) to remote server...", fname, champion, game_id));
+    let res = client.upload_pov(&game_id, &champion, &file_path).await?;
+    mark_pov_uploaded_cache(&fname);
+    let msg = res.get("message").and_then(|m| m.as_str()).unwrap_or("POV uploaded successfully");
+    state.log(&format!("✅ {}: {}", msg, fname));
     Ok(msg.to_string())
 }
 
@@ -1470,7 +1704,7 @@ pub async fn run_headless_mode() -> Result<(), Box<dyn std::error::Error>> {
     let rep_stop = stop_signal.clone();
 
     let rec_handle = tokio::spawn(async move {
-        recorder.run_watcher_loop(rec_stop, None, None, None, None, None, None).await;
+        recorder.run_watcher_loop(rec_stop, None, None, None, None, None, None, None).await;
     });
     let rep_handle = tokio::spawn(async move {
         replay_sync.run_sync_watcher(rep_stop, None, None, None, None, None).await;

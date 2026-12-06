@@ -1,6 +1,6 @@
 [package]
 name = "league-voice-recorder"
-version = "0.7.1"
+version = "0.7.2"
 edition = "2024"
 authors = ["betterix"]
 description = "Record League of Legends scrim voice audio and synchronize it with replay playback in native Rust."
@@ -29,6 +29,12 @@ tray-icon = "0.28"
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
 rfd = "0.18"
 raw-window-handle = "0.6"
+windows-capture = "2.0.1"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_Media_MediaFoundation",
+] }
 
 [build-dependencies]
 winresource = "0.1"

@@ -9,9 +9,33 @@ struct GameStatsDto {
 }
 
 #[derive(Deserialize)]
+struct ActivePlayerDto {
+    #[serde(rename = "championName")]
+    champion_name: Option<String>,
+    #[serde(rename = "summonerName")]
+    summoner_name: Option<String>,
+    #[serde(rename = "riotIdGameName")]
+    riot_id_game_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PlayerDto {
+    #[serde(rename = "championName")]
+    champion_name: Option<String>,
+    #[serde(rename = "summonerName")]
+    summoner_name: Option<String>,
+    #[serde(rename = "riotIdGameName")]
+    riot_id_game_name: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct AllGameDataDto {
     #[serde(rename = "gameData")]
     game_data: Option<GameStatsDto>,
+    #[serde(rename = "activePlayer")]
+    active_player: Option<ActivePlayerDto>,
+    #[serde(rename = "allPlayers")]
+    all_players: Option<Vec<PlayerDto>>,
 }
 
 pub struct LiveApiClient {
@@ -103,5 +127,61 @@ impl LiveApiClient {
         }
 
         Ok(None)
+    }
+
+    /// Queries `/liveclientdata/allgamedata` to extract the active local player's champion name.
+    pub async fn fetch_active_champion(&self) -> Option<String> {
+        let resp = self
+            .get_with_protocol_fallback(
+                &self.allgamedata_endpoint,
+                "http://127.0.0.1:2999/liveclientdata/allgamedata",
+            )
+            .await?;
+
+        if !resp.status().is_success() {
+            return None;
+        }
+
+        let dto = resp.json::<AllGameDataDto>().await.ok()?;
+        if let Some(ref ap) = dto.active_player {
+            if let Some(ref champ) = ap.champion_name {
+                let trimmed = champ.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+            if let Some(ref players) = dto.all_players {
+                let ap_riot = ap.riot_id_game_name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                let ap_sum = ap.summoner_name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                for p in players {
+                    let p_riot = p.riot_id_game_name.as_deref().map(str::trim);
+                    let p_sum = p.summoner_name.as_deref().map(str::trim);
+                    let matched = (ap_riot.is_some() && ap_riot == p_riot)
+                        || (ap_sum.is_some() && ap_sum == p_sum);
+                    if matched {
+                        if let Some(ref champ) = p.champion_name {
+                            let trimmed = champ.trim();
+                            if !trimmed.is_empty() {
+                                return Some(trimmed.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Sanitizes a League champion display name for safe use in filenames (e.g. "K'Sante" -> "KSante", "Lee Sin" -> "LeeSin").
+pub fn sanitize_champion_for_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if cleaned.is_empty() {
+        "Unknown".to_string()
+    } else {
+        cleaned
     }
 }

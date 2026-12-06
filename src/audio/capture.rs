@@ -203,9 +203,11 @@ impl AudioCaptureManager {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
+        static STREAM_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let seq = STREAM_SEQ.fetch_add(1, Ordering::Relaxed);
         let temp_dir = std::env::temp_dir();
-        self.mic_temp_path = temp_dir.join(format!("lvr_mic_{}_{}.raw", pid, timestamp));
-        self.loopback_temp_path = temp_dir.join(format!("lvr_loopback_{}_{}.raw", pid, timestamp));
+        self.mic_temp_path = temp_dir.join(format!("lvr_mic_{}_{}_{}.raw", pid, timestamp, seq));
+        self.loopback_temp_path = temp_dir.join(format!("lvr_loopback_{}_{}_{}.raw", pid, timestamp, seq));
 
         let (mic_tx, mic_rx) = channel::<AudioWriteOp>();
         self.mic_writer = Some(spawn_audio_writer(self.mic_temp_path.clone(), mic_rx));

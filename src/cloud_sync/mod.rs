@@ -291,6 +291,8 @@ impl CloudSyncClient {
         team_tag: Option<&str>,
         notes: Option<&str>,
         game_patch: Option<&str>,
+        match_date: Option<&str>,
+        match_data: Option<&str>,
     ) -> Result<Value, String> {
         if !self.is_configured() {
             return Err("Cloud sync is not configured with server URL and API key".to_string());
@@ -340,6 +342,20 @@ impl CloudSyncClient {
                            .text("game_patch", patch.to_string());
             }
         }
+        if let Some(dt) = match_date {
+            if !dt.is_empty() {
+                form = form.text("match_date", dt.to_string());
+            }
+        }
+        if let Some(md) = match_data {
+            if !md.trim().is_empty() && md.len() < 10 * 1024 * 1024 {
+                let md_part = reqwest::multipart::Part::bytes(md.as_bytes().to_vec())
+                    .file_name("match_data.json")
+                    .mime_str("application/json")
+                    .unwrap_or_else(|_| reqwest::multipart::Part::bytes(md.as_bytes().to_vec()));
+                form = form.part("match_data", md_part);
+            }
+        }
 
         let client = self.build_client();
         let resp = client.post(&url)
@@ -361,6 +377,94 @@ impl CloudSyncClient {
             Err("Unauthorized: Invalid API key".to_string())
         } else {
             Err(format!("Upload failed with HTTP {}", status))
+        }
+    }
+
+    /// Streams a local POV `.mp4` recording to `POST /api/v1/recordings/{game_id}/pov`.
+    /// Works with `pull`, `upload`, and `admin` API keys as long as the matching match MP3
+    /// exists on the remote server.
+    pub async fn upload_pov<P: AsRef<Path>>(
+        &self,
+        game_id: &str,
+        champion: &str,
+        file_path: P,
+    ) -> Result<Value, String> {
+        if !self.is_configured() {
+            return Err("Cloud sync is not configured with server URL and API key".to_string());
+        }
+
+        let clean_id = game_id.trim();
+        let clean_champ = champion.trim();
+        let p = file_path.as_ref();
+        if !p.exists() {
+            return Err(format!("POV file does not exist: {}", p.display()));
+        }
+
+        if !self.check_recording_exists(clean_id).await {
+            return Err(format!(
+                "Matching MP3 for game {} is not on the remote server yet.",
+                clean_id
+            ));
+        }
+
+        let sha256 = Self::compute_sha256(p)
+            .map_err(|e| format!("Failed to compute SHA-256 checksum: {}", e))?;
+        let file_len = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        let file_name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{}_{}.mp4", clean_id, clean_champ));
+
+        let tokio_file = tokio::fs::File::open(p)
+            .await
+            .map_err(|e| format!("Failed to open POV file: {}", e))?;
+        let stream_body = reqwest::Body::from(tokio_file);
+        let part = reqwest::multipart::Part::stream_with_length(stream_body, file_len)
+            .file_name(file_name)
+            .mime_str("video/mp4")
+            .map_err(|e| format!("Invalid MIME type: {}", e))?;
+
+        let form = reqwest::multipart::Form::new()
+            .text("game_id", clean_id.to_string())
+            .text("champion", clean_champ.to_string())
+            .part("file", part);
+
+        let url = format!("{}/api/v1/recordings/{}/pov", self.server_url, clean_id);
+
+        let mut headers = HeaderMap::new();
+        if let Ok(key_val) = HeaderValue::from_str(&self.api_key) {
+            headers.insert("X-API-Key", key_val);
+        }
+        headers.insert("User-Agent", HeaderValue::from_static("LeagueVoiceRecorder-Client/1.0"));
+        let upload_client = reqwest::Client::builder()
+            .default_headers(headers)
+            .timeout(std::time::Duration::from_secs(600))
+            .build()
+            .unwrap_or_default();
+
+        let resp = upload_client
+            .post(&url)
+            .header("X-Checksum-SHA256", sha256)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| format!("POV upload connection error: {}", e))?;
+
+        let status = resp.status();
+        if status.is_success() || status.as_u16() == 201 {
+            let json = resp.json::<Value>().await.unwrap_or(serde_json::json!({"success": true}));
+            Ok(json)
+        } else if status.as_u16() == 409 {
+            Ok(serde_json::json!({"message": "POV already uploaded (HTTP 409)", "already_exists": true}))
+        } else if status.as_u16() == 404 {
+            Err(format!("Matching MP3 for game {} not found on server (404)", clean_id))
+        } else if status.as_u16() == 403 {
+            Err("POV upload forbidden (403)".to_string())
+        } else if status.as_u16() == 401 {
+            Err("Unauthorized: Invalid API key".to_string())
+        } else {
+            Err(format!("POV upload failed with HTTP {}", status))
         }
     }
 

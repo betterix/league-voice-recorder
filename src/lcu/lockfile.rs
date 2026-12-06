@@ -159,6 +159,54 @@ impl LcuCredentials {
         Ok(clean)
     }
 
+    /// Queries the LCU End-of-Game API (`/lol-end-of-game/v1/eog-stats-block`) once.
+    /// Returns `Some(Value)` if populated with valid match stats (`teams` or `gameId` present).
+    pub async fn get_eog_stats_block(&self) -> Option<serde_json::Value> {
+        use base64::engine::general_purpose::STANDARD as BASE64;
+        use base64::Engine;
+
+        let auth = BASE64.encode(format!("riot:{}", self.password));
+        let client = crate::lcu::create_riot_client_builder()
+            .timeout(std::time::Duration::from_secs(3))
+            .build()
+            .ok()?;
+
+        let url = format!("https://127.0.0.1:{}/lol-end-of-game/v1/eog-stats-block", self.port);
+        let resp = client
+            .get(&url)
+            .header("Authorization", format!("Basic {}", auth))
+            .send()
+            .await
+            .ok()?;
+
+        if !resp.status().is_success() {
+            return None;
+        }
+
+        let json: serde_json::Value = resp.json().await.ok()?;
+        let has_teams = json.get("teams").and_then(|t| t.as_array()).map(|a| !a.is_empty()).unwrap_or(false);
+        let has_gid = json.get("gameId").is_some();
+        if has_teams || has_gid {
+            Some(json)
+        } else {
+            None
+        }
+    }
+
+    /// Retries `get_eog_stats_block` every 500ms up to `max_attempts` times until LCU populates EOG stats.
+    pub async fn fetch_eog_stats_with_retry(&self, max_attempts: usize) -> Option<serde_json::Value> {
+        let attempts = max_attempts.max(1);
+        for i in 0..attempts {
+            if let Some(json) = self.get_eog_stats_block().await {
+                return Some(json);
+            }
+            if i + 1 < attempts {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        }
+        None
+    }
+
     /// Queries the LCU session API (/lol-gameflow/v1/session) to extract the official Game ID.
     pub async fn get_game_id(&self) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
         use base64::engine::general_purpose::STANDARD as BASE64;
