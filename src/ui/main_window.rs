@@ -2541,8 +2541,13 @@ impl MainWindowView {
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .children([4_u32, 6, 8, 12].into_iter().map(|mbps| {
+                            .children([4_u32, 6, 8].into_iter().map(|mbps| {
                                 let active = self.cfg.pov_bitrate_mbps == mbps;
+                                let label = if mbps == 4 {
+                                    "4 Mbps ★ Recommended".to_string()
+                                } else {
+                                    format!("{} Mbps", mbps)
+                                };
                                 div()
                                     .id(format!("btn-pov-br-{}", mbps))
                                     .px(px(10.0))
@@ -2555,7 +2560,7 @@ impl MainWindowView {
                                     .border_1()
                                     .border_color(if active { t.cyan_text } else { t.border_inner })
                                     .cursor_pointer()
-                                    .child(format!("{} Mbps", mbps))
+                                    .child(label)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.cfg.pov_bitrate_mbps = mbps;
                                         let _ = this.cfg.save();
@@ -2573,6 +2578,11 @@ impl MainWindowView {
                             .gap(px(6.0))
                             .children([30_u32, 60].into_iter().map(|fps| {
                                 let active = (if self.cfg.pov_fps >= 45 { 60 } else { 30 }) == fps;
+                                let label = if fps == 30 {
+                                    "30 FPS ★ Recommended".to_string()
+                                } else {
+                                    format!("{} FPS", fps)
+                                };
                                 div()
                                     .id(format!("btn-pov-fps-{}", fps))
                                     .px(px(10.0))
@@ -2585,7 +2595,7 @@ impl MainWindowView {
                                     .border_1()
                                     .border_color(if active { t.cyan_text } else { t.border_inner })
                                     .cursor_pointer()
-                                    .child(format!("{} FPS", fps))
+                                    .child(label)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.cfg.pov_fps = fps;
                                         let _ = this.cfg.save();

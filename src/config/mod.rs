@@ -86,7 +86,7 @@ fn default_hud_opacity() -> f32 { 0.85 }
 fn default_neg_one() -> i32 { -1 }
 fn default_audio_format() -> String { "mp3".to_string() }
 fn default_recording_mode() -> String { "voice_only".to_string() }
-fn default_pov_bitrate_mbps() -> u32 { 6 }
+fn default_pov_bitrate_mbps() -> u32 { 4 }
 fn default_pov_fps() -> u32 { 30 }
 
 impl Default for AppConfig {

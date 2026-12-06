@@ -8,7 +8,12 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream};
 use tracing::{debug, info, warn};
 use crate::audio::capture::find_discord_root_pid;
-use windows::core::PCWSTR;
+use windows::core::{Interface, PCWSTR};
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D, D3D11_BIND_RENDER_TARGET,
+    D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows_capture::{
@@ -80,6 +85,9 @@ struct MfSinkWriter {
     t0_qpc: i64,
     audio_frames_written: u64,
     last_video_ts: i64,
+    d3d_device: ID3D11Device,
+    d3d_context: ID3D11DeviceContext,
+    _dxgi_mgr: IMFDXGIDeviceManager,
 }
 
 unsafe impl Send for MfSinkWriter {}
@@ -92,40 +100,53 @@ impl MfSinkWriter {
         bitrate_mbps: u32,
         target_fps: u32,
         t0_qpc: i64,
+        d3d_device: ID3D11Device,
+        d3d_context: ID3D11DeviceContext,
     ) -> windows::core::Result<Self> {
         let fps = if target_fps >= 45 { 60_u64 } else { 30_u64 };
-        // Downscale to 720p (preserving aspect ratio, even dimensions) for fast upload & streaming
-        let (out_width, out_height) = if in_height > 720 {
-            let scaled_w = (((in_width as u64 * 720) / in_height as u64) as u32 & !1).max(2);
-            (scaled_w, 720_u32)
+        // Cap output at 1080p (1080p stays native 1:1; >1080p scales down preserving aspect ratio)
+        let (out_width, out_height) = if in_height > 1080 {
+            let scaled_w = (((in_width as u64 * 1080) / in_height as u64) as u32 & !1).max(2);
+            (scaled_w, 1080_u32)
         } else {
             (in_width, in_height)
         };
         let quality_val: u32 = match bitrate_mbps {
-            0..=4 => 62,
-            5..=6 => 68,
-            7..=8 => 74,
-            _ => 80,
+            0..=4 => 48,
+            5..=6 => 54,
+            7..=8 => 60,
+            _ => 66,
         };
-        let avg_bitrate_bps = (bitrate_mbps.clamp(2, 16) * 500_000).max(1_500_000);
+        let avg_bitrate_bps = (bitrate_mbps.clamp(2, 16) * 400_000).max(1_500_000);
 
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
 
+            if let Ok(mt) = d3d_device.cast::<ID3D11Multithread>() {
+                let _ = mt.SetMultithreadProtected(true);
+            }
+
+            let mut reset_token = 0u32;
+            let mut dxgi_mgr: Option<IMFDXGIDeviceManager> = None;
+            MFCreateDXGIDeviceManager(&mut reset_token, &mut dxgi_mgr)?;
+            let dxgi_mgr = dxgi_mgr.ok_or_else(|| windows::core::Error::from_thread())?;
+            dxgi_mgr.ResetDevice(&d3d_device, reset_token)?;
+
             let mut path_utf16: Vec<u16> = output_path.to_string_lossy().encode_utf16().collect();
             path_utf16.push(0);
 
             let mut attrs: Option<IMFAttributes> = None;
-            MFCreateAttributes(&mut attrs, 1)?;
+            MFCreateAttributes(&mut attrs, 2)?;
             if let Some(ref a) = attrs {
                 let _ = a.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
+                let _ = a.SetUnknown(&MF_SINK_WRITER_D3D_MANAGER, &dxgi_mgr);
             }
 
             let writer: IMFSinkWriter =
                 MFCreateSinkWriterFromURL(PCWSTR(path_utf16.as_ptr()), None, attrs.as_ref())?;
 
-            // Stream 0: H.264 720p video output (Quality-based VBR)
+            // Stream 0: H.264 720p video output (Quality-based VBR on GPU)
             let video_out: IMFMediaType = MFCreateMediaType()?;
             video_out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             video_out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
@@ -136,12 +157,11 @@ impl MfSinkWriter {
             video_out.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1_u64 << 32) | 1_u64)?;
             let video_stream = writer.AddStream(&video_out)?;
 
-            // Stream 0 input: native top-down 32bpp BGRA (MF Video Processor MFT downscales to 720p)
+            // Stream 0 input: GPU D3D11 ARGB32 (DXGI B8G8R8A8_UNORM) -> zero CPU readback
             let video_in: IMFMediaType = MFCreateMediaType()?;
             video_in.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-            video_in.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
+            video_in.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_ARGB32)?;
             video_in.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
-            video_in.SetUINT32(&MF_MT_DEFAULT_STRIDE, in_width * 4)?;
             video_in.SetUINT64(&MF_MT_FRAME_SIZE, ((in_width as u64) << 32) | (in_height as u64))?;
             video_in.SetUINT64(&MF_MT_FRAME_RATE, (fps << 32) | 1_u64)?;
             video_in.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1_u64 << 32) | 1_u64)?;
@@ -158,14 +178,14 @@ impl MfSinkWriter {
             }
             writer.SetInputMediaType(video_stream, &video_in, enc_params.as_ref())?;
 
-            // Stream 1: AAC audio output (48kHz stereo 192 kbps)
+            // Stream 1: AAC audio output (48kHz stereo 128 kbps)
             let audio_out: IMFMediaType = MFCreateMediaType()?;
             audio_out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
             audio_out.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
             audio_out.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
             audio_out.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 48_000)?;
             audio_out.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
-            audio_out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000)?;
+            audio_out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16_000)?;
             let audio_stream = writer.AddStream(&audio_out)?;
 
             // Stream 1 input: 16-bit 48kHz stereo PCM
@@ -191,45 +211,47 @@ impl MfSinkWriter {
                 t0_qpc,
                 audio_frames_written: 0,
                 last_video_ts: -1,
+                d3d_device,
+                d3d_context,
+                _dxgi_mgr: dxgi_mgr,
             })
         }
     }
 
-    unsafe fn write_video_frame(
+    unsafe fn write_video_frame_gpu(
         &mut self,
-        bgra_bytes: &[u8],
-        src_width: u32,
-        src_height: u32,
+        src_tex: &ID3D11Texture2D,
         frame_qpc: i64,
         paused_qpc_total: i64,
     ) -> windows::core::Result<()> {
         unsafe {
-            let row_bytes = (self.width * 4) as usize;
-            let total_bytes = row_bytes * self.height as usize;
-            let buffer: IMFMediaBuffer = MFCreateMemoryBuffer(total_bytes as u32)?;
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: self.width,
+                Height: self.height,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                CPUAccessFlags: 0,
+                MiscFlags: 0,
+            };
+            let mut copy_tex: Option<ID3D11Texture2D> = None;
+            self.d3d_device.CreateTexture2D(&desc, None, Some(&mut copy_tex))?;
+            let copy_tex = copy_tex.ok_or_else(|| windows::core::Error::from_thread())?;
 
-            let mut dst_ptr: *mut u8 = std::ptr::null_mut();
-            buffer.Lock(&mut dst_ptr, None, None)?;
-            let dst_slice = std::slice::from_raw_parts_mut(dst_ptr, total_bytes);
+            self.d3d_context.CopyResource(&copy_tex, src_tex);
 
-            let copy_w = (self.width.min(src_width) * 4) as usize;
-            let copy_h = self.height.min(src_height) as usize;
-            let src_stride = (src_width * 4) as usize;
-            if copy_w == row_bytes && copy_h == self.height as usize && bgra_bytes.len() >= total_bytes {
-                dst_slice.copy_from_slice(&bgra_bytes[..total_bytes]);
-            } else {
-                dst_slice.fill(0);
-                for y in 0..copy_h {
-                    let src_off = y * src_stride;
-                    let dst_off = y * row_bytes;
-                    if src_off + copy_w <= bgra_bytes.len() {
-                        dst_slice[dst_off..dst_off + copy_w]
-                            .copy_from_slice(&bgra_bytes[src_off..src_off + copy_w]);
-                    }
+            let buffer: IMFMediaBuffer =
+                MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &copy_tex, 0, false)?;
+            if let Ok(buf2d) = buffer.cast::<IMF2DBuffer>() {
+                if let Ok(len) = buf2d.GetContiguousLength() {
+                    buffer.SetCurrentLength(len)?;
                 }
+            } else {
+                buffer.SetCurrentLength(self.width * self.height * 4)?;
             }
-            buffer.Unlock()?;
-            buffer.SetCurrentLength(total_bytes as u32)?;
 
             let sample: IMFSample = MFCreateSample()?;
             sample.AddBuffer(&buffer)?;
@@ -651,6 +673,8 @@ struct ScreenCaptureFlags {
 
 struct PovScreenCapture {
     flags: ScreenCaptureFlags,
+    d3d_device: ID3D11Device,
+    d3d_context: ID3D11DeviceContext,
     was_paused: bool,
     pause_start_qpc: i64,
     paused_qpc_total: i64,
@@ -664,6 +688,8 @@ impl GraphicsCaptureApiHandler for PovScreenCapture {
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
         Ok(Self {
             flags: ctx.flags,
+            d3d_device: ctx.device,
+            d3d_context: ctx.device_context,
             was_paused: false,
             pause_start_qpc: 0,
             paused_qpc_total: 0,
@@ -697,9 +723,9 @@ impl GraphicsCaptureApiHandler for PovScreenCapture {
             }
         }
 
-        // Throttle to target FPS (e.g. 30 or 60 FPS) BEFORE copying the 8MB BGRA buffer
+        // Throttle to target FPS (e.g. 30 or 60 FPS) BEFORE touching GPU copy
         let fps = if self.flags.target_fps >= 45 { 60_i64 } else { 30_i64 };
-        let min_interval_hns = (10_000_000_i64 / fps) - 10_000; // 1ms tolerance
+        let min_interval_hns = (10_000_000_i64 / fps) - 10_000;
         if self.last_encoded_qpc > 0 && (frame_qpc - self.last_encoded_qpc) < min_interval_hns {
             return Ok(());
         }
@@ -707,8 +733,7 @@ impl GraphicsCaptureApiHandler for PovScreenCapture {
 
         let src_w = frame.width();
         let src_h = frame.height();
-        let mut frame_buf = frame.buffer()?;
-        let bgra = frame_buf.as_raw_buffer();
+        let src_tex = frame.as_raw_texture();
 
         if let Ok(mut guard) = self.flags.sink.lock() {
             if guard.is_none() {
@@ -722,11 +747,13 @@ impl GraphicsCaptureApiHandler for PovScreenCapture {
                         self.flags.bitrate_mbps,
                         fps as u32,
                         frame_qpc,
+                        self.d3d_device.clone(),
+                        self.d3d_context.clone(),
                     )
                 } {
                     Ok(sw) => {
                         info!(
-                            "🎥 POV IMFSinkWriter initialized ({}x{} -> 720p H.264 VBR {} FPS + AAC, QPC t0={}) -> {:?}",
+                            "🎥 POV GPU IMFSinkWriter initialized ({}x{} 1080p H.264 VBR {} FPS + AAC, QPC t0={}) -> {:?}",
                             w,
                             h,
                             fps,
@@ -740,16 +767,16 @@ impl GraphicsCaptureApiHandler for PovScreenCapture {
                         *guard = Some(sw);
                     }
                     Err(e) => {
-                        return Err(format!("Failed to initialize IMFSinkWriter: {:?}", e).into());
+                        return Err(format!("Failed to initialize GPU IMFSinkWriter: {:?}", e).into());
                     }
                 }
             }
 
             if let Some(ref mut sw) = *guard {
                 if let Err(e) = unsafe {
-                    sw.write_video_frame(bgra, src_w, src_h, frame_qpc, self.paused_qpc_total)
+                    sw.write_video_frame_gpu(src_tex, frame_qpc, self.paused_qpc_total)
                 } {
-                    warn!("IMFSinkWriter video write warning: {:?}", e);
+                    warn!("GPU IMFSinkWriter video write warning: {:?}", e);
                 }
             }
         }
