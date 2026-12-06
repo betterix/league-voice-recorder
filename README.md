@@ -26,7 +26,8 @@
 1. **🔴 Hands-Free Scrim Recording**: Connects to the local League Client and Discord IPC. When a match starts, it automatically captures team Discord voice chat and the player's microphone via native Windows WASAPI loopback, accounts for in-game pauses, extracts the official Riot Game ID, and streams directly to disk with sample-accurate alignment.
 2. **▶ Frame-Accurate Replay Synchronization**: When opening any `.rofl` replay file in the League client, it detects the process, loads `<GameID>.mp3`, and locks playback to the League replay clock. Scrubbing, pausing, rewinding, or changing speed (0.5x – 4x) keeps voice comms perfectly synchronized in real time.
 3. **🪟 In-Game Floating HUD Overlay**: A transparent, click-through (`WS_EX_TRANSPARENT`) Hextech HUD overlay displaying live audio waveforms, match clock, and interactive volume controls directly inside the League client window.
-4. **☁️ Team Cloud Synchronization**: Seamlessly uploads and downloads scrim recordings to the self-hosted [league-voice-recorder-backend](https://github.com/betterix/league-voice-recorder-backend) with Windows DPAPI encryption and role-based permissions.
+4. **☁️ Team Cloud Synchronization & EOG Match Data**: Seamlessly uploads and downloads scrim `.mp3` recordings (with automatic LCU End-of-Game `match_data/{game_id}.json` attachment) to the self-hosted [league-voice-recorder-backend](https://github.com/betterix/league-voice-recorder-backend) with Windows DPAPI encryption and role-based permissions.
+5. **🎥 Zero-Copy GPU POV Screen Recording**: Select **Voice Only**, **Screen Only**, or **Both** to capture 1080p Quality-Based VBR H.264 `.mp4` POVs (`pov_record/{game_id}_{champion}.mp4`) via Windows Graphics Capture + Media Foundation (`IMFSinkWriter` D3D11) with QPC-locked Discord + Mic AAC audio. Players can upload matching POVs from the **🎬 POV Recordings** tab even with a `pull` key.
 
 ---
 
@@ -35,7 +36,7 @@
 Detailed architectural and operational documentation is available in the [`docs/`](docs/) directory:
 
 - [**System Architecture**](docs/architecture.md) — High-level overview, zero-RAM streaming pipeline, and tech stack.
-- [**Scrim Recording Engine**](docs/recording.md) — Zero-latency match start, sample-accurate alignment, and pause lag truncation.
+- [**Scrim Recording Engine**](docs/recording.md) — Zero-latency match start, sample-accurate alignment, pause lag truncation, GPU POV capture, and EOG `match_data`.
 - [**Replay Synchronization Engine**](docs/replay_sync.md) — Replay process detection, Game ID extraction, and Rodio audio playback sync.
 - [**In-Game Floating HUD Overlay**](docs/overlay.md) — Dual HUD modes, GradeX harmonics, native dragging, and click-through mechanics.
 - [**Remote Scrim Cloud Sync**](docs/cloud_sync.md) — Rust/Axum backend integration, DPAPI key encryption, and RBAC permissions.

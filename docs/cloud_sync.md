@@ -40,8 +40,9 @@ The client communicates with the backend via RESTful endpoints authenticated thr
 | `GET` | `/api/v1/health` | Returns server status, disk usage, and version info. | All (`admin`, `upload`, `pull`) |
 | `GET` | `/api/v1/recordings` | Lists all team scrim recordings indexed on the server. | All (`admin`, `upload`, `pull`) |
 | `GET` | `/api/v1/recordings/{id}/download` | Streams chunked MP3 audio for the given Game ID. | All (`admin`, `upload`, `pull`) |
-| `POST` | `/api/v1/recordings/{id}` | Uploads a local MP3 recording with optional patch metadata. | `admin`, `upload` |
-| `DELETE` | `/api/v1/recordings/{id}` | Deletes a recording from the team repository. | `admin` |
+| `POST` | `/api/v1/recordings/{id}` | Uploads a local MP3 recording with optional patch metadata and `match_data` EOG JSON. | `admin`, `upload` |
+| `POST` | `/api/v1/recordings/{id}/pov` | Streams a player's POV `.mp4` (`file`, `champion`, `game_id`, `X-Checksum-SHA256`) when `{id}` MP3 exists on the server. | `admin`, `upload`, `pull` |
+| `DELETE` | `/api/v1/recordings/{id}` | Deletes a recording (and associated server POVs/metadata) from the team repository. | `admin` |
 
 ---
 
@@ -67,7 +68,7 @@ The desktop client inspects the token permissions and dynamically adapts the UI:
 | :--- | :--- | :--- |
 | **`admin`** | Full access: View, Download, Upload, Delete. | Full action menu with red Delete buttons and manual upload options. |
 | **`upload`** | View, Download, and Upload scrim audio. | Shows Upload buttons on local files and Download buttons on cloud items. |
-| **`pull`** | Read-only access: View and Download scrims. | **Upload button is completely hidden** to prevent HTTP 403 Forbidden errors; displays clean "Pull-Only" role badge. |
+| **`pull`** | Read-only for `.mp3`; can upload matching POV `.mp4`s. | `.mp3` upload button is hidden; **⬆ Upload POV** in the **🎬 POV Recordings** tab is enabled whenever the matching match `.mp3` exists on the server. |
 
 ---
 
@@ -90,3 +91,14 @@ The desktop client inspects the token permissions and dynamically adapts the UI:
   - Local recordings that have not been uploaded show only local actions ("Upload to Server", "Delete Local"), preventing confusion or invalid delete requests.
 - **Admin Remote Delete (`DELETE /api/v1/recordings/{id}`)**:
   - Users with `admin` tokens can remove outdated or sensitive scrim recordings directly from the cloud repository without accessing the server shell or database.
+
+---
+
+## 7. POV Recordings Tab & `match_data` Sync
+
+- **🎬 POV Recordings Sub-Tab**:
+  - Lists local `.mp4` files from `recordings/pov_record/{game_id}_{champion}.mp4` with **▶ Watch**, **⬆ Upload POV**, and **🗑 Delete** actions.
+  - Compares local POV `game_id`s against `remote_cache` to show **`[Waiting for Server MP3]`**, **`[Server MP3 Found • Ready]`**, or **`[POV Uploaded ✓]`**.
+  - Once uploaded, the upload button is hidden (no redundant re-upload). If the matching `.mp3` is later removed from the server, `pov_uploaded_cache.json` automatically prunes the stale entry.
+- **End-of-Game `match_data` Multipart Attachment**:
+  - When uploading a match `.mp3` via `POST /api/v1/recordings/{id}`, the client automatically attaches `recordings/match_data/{game_id}.json` in the `match_data` multipart field (`application/json`, `< 10 MB`).
