@@ -497,8 +497,8 @@ impl LeagueRecorder {
         }
 
         if let Some(label) = saved_label {
-            // Capture LCU End-of-Game JSON (`match_data/{game_id}.json`) without blocking or failing the saved recording
-            if in_match {
+            // Capture LCU End-of-Game JSON (`match_data/{game_id}.json`) only when voice/MP3 recording is enabled
+            if in_match && self.config.record_voice() {
                 let max_attempts = if stop_signal.load(Ordering::Relaxed) { 1 } else { 16 };
                 if let Some(creds) = LcuCredentials::find_active() {
                     if let Some(eog_json) = creds.fetch_eog_stats_with_retry(max_attempts).await {

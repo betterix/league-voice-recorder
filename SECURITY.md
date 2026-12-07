@@ -11,7 +11,7 @@ Only the current native Rust release (`0.7.x`) is maintained. All previous relea
 | Version | Supported | Status |
 | :--- | :---: | :--- |
 | `0.7.x` | :white_check_mark: | **Current Active Release (Only Maintained Version)** |
-| `< 0.7.2` | :x: | **End of Life (Legacy, Unsupported & No Maintenance)** |
+| `< 0.7.3` | :x: | **End of Life (Legacy, Unsupported & No Maintenance)** |
 
 ---
 

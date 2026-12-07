@@ -301,14 +301,16 @@
         "s1_body": "Choose your language below, then let's take a quick 30-second tour of how automatic recording and replay sync work.",
         "s2_title": "🟢 System Health at a Glance",
         "s2_body": "Check here to see if Discord and the League Client are detected. If Discord asks you to approve 'Discord StreamKit Overlay', that's us syncing your mute button so we never record you while muted.",
-        "s3_title": "🎙️ Hands-Free Voice Recording",
-        "s3_body": "Recording starts automatically when you enter Champ Select or a match — or click here anytime. It captures only Discord + your mic (zero game or browser sound) and aligns everything to 00:00.",
+        "s3_title": "🎙️ Voice & GPU POV Recording",
+        "s3_body": "Recording starts automatically in Champ Select or a match — or click here anytime. Switch between Voice Only, Screen Only, or Both to capture Discord + mic audio and 1080p GPU POV video aligned to 00:00.",
         "s4_title": "🎬 Automatic Replay Sync",
         "s4_body": "Open any .rofl replay in League and your team's voice recording will play in sync — even when you pause, scrub the timeline, or change speed (1x–8x). Make sure the Replay API pill here is green!",
-        "s5_title": "📁 Your Saved Matches",
-        "s5_body": "All finished matches are saved here as <GameID>.mp3. Click Play to listen with the built-in voice player, add team tags & notes, or sync with your team's cloud server.",
-        "s6_title": "⚙️ One-Time Check (Auto-Saved)",
-        "s6_body": "Pick your Microphone, make sure Enable Replay API is enabled (1-click fix if needed), and customize the Floating In-Game HUD. Every change saves automatically — you're ready to play!"
+        "s5_title": "📁 Your Saved Matches & Stats",
+        "s5_body": "Finished matches are saved as <GameID>.mp3 alongside End-of-Game match_data stats. Click Play to listen with the built-in voice player, add team tags & notes, or sync with your team's cloud server.",
+        "s6_title": "🎥 POV Recordings & Cloud Upload",
+        "s6_body": "Switch to the POV Recordings tab to review your 1080p <GameID>_<Champion>.mp4 clips with Discord + mic audio. Even with a pull-only key, you can upload your POV once the match .mp3 exists on the server!",
+        "s7_title": "⚙️ One-Time Check (Auto-Saved)",
+        "s7_body": "Pick your Microphone, verify Enable Replay API (1-click fix if needed), customize the Floating In-Game HUD, and tune GPU POV quality (4 Mbps & 30 FPS recommended). Every change saves automatically!"
     },
     "discord_auth": {
         "title": "Connect Discord Mute Sync",

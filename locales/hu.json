@@ -301,14 +301,16 @@
         "s1_body": "Válaszd ki alul a nyelvet, majd nézzük meg 30 másodperc alatt, hogyan működik az automata felvétel és replay szinkron!",
         "s2_title": "🟢 Rendszerállapot egy pillantásra",
         "s2_body": "Itt látod, hogy a Discord és a League kliens fut-e. Ha a Discord rákérdez a 'Discord StreamKit Overlay' engedélyére, az mi vagyunk — így látjuk, ha némítva vagy, és nem veszünk fel olyankor.",
-        "s3_title": "🎙️ Automata hangfelvétel",
-        "s3_body": "A felvétel automatikusan indul Champ Selectnél vagy meccs elején — de bármikor elindíthatod itt is. Csak a Discordot és a mikrofonodat rögzíti (játék- és böngészőhang nélkül), 00:00-hoz igazítva.",
+        "s3_title": "🎙️ Automata hang- és GPU POV felvétel",
+        "s3_body": "A felvétel automatikusan indul Champ Selectnél vagy meccs elején — de bármikor elindíthatod itt is. Válassz a Csak hang, Csak képernyő vagy Mindkettő módok közül: Discord + mikrofon és 1080p GPU POV videó, 00:00-hoz igazítva.",
         "s4_title": "🎬 Automata Replay Szinkron",
         "s4_body": "Nyiss meg bármilyen .rofl replay-t a League-ben, és a hang szinkronban indul — még szünet, tekerés vagy 1x–8x sebességváltás közben is. Figyelj rá, hogy a Replay API jelző zöld legyen!",
-        "s5_title": "📁 Mentett felvételeid",
-        "s5_body": "Minden lejátszott meccs itt jelenik meg <GameID>.mp3 néven. A Play gombbal visszahallgathatod a beépített lejátszóval, adhatsz hozzá csapatnevet és jegyzetet, vagy feltöltheted felhőbe.",
-        "s6_title": "⚙️ Gyors beállítás (Automatikus mentés)",
-        "s6_body": "Válaszd ki a mikrofonodat, kapcsold be az Enable Replay API-t (1 kattintás), és állítsd be a játék közbeni lebegő HUD-ot igényeid szerint. Minden beállítás automatikusan mentődik — jó játékot!"
+        "s5_title": "📁 Mentett meccseid és statisztikák",
+        "s5_body": "A lejátszott meccsek <GameID>.mp3 néven mentődnek a meccs végi match_data statisztikákkal együtt. Hallgasd vissza a beépített lejátszóval, adj hozzá csapatnevet és jegyzetet, vagy töltsd fel felhőbe.",
+        "s6_title": "🎥 POV felvételek és felhő feltöltés",
+        "s6_body": "A POV felvételek fülön találod az 1080p-s <GameID>_<Champion>.mp4 videóidat Discord + mikrofon hanggal. Még pull-kulccsal is feltöltheted a saját POV-odat, ha a meccs .mp3 már fent van a szerveren!",
+        "s7_title": "⚙️ Gyors beállítás (Automatikus mentés)",
+        "s7_body": "Válaszd ki a mikrofonodat, ellenőrizd az Enable Replay API-t (1 kattintás), állítsd be a lebegő HUD-ot és a GPU POV minőséget (4 Mbps és 30 FPS ajánlott). Minden automatikusan mentődik!"
     },
     "discord_auth": {
         "title": "Discord Némítás Szinkron",

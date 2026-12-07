@@ -85,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let st_main = app_state.clone();
         let th_main = app_tokio.clone();
-        let main_handle = gpui_kit::open_window(main_opts, cx, move |window, cx| {
+        let main_window_task = gpui_kit::open_window(main_opts, cx, move |window, cx| {
             #[cfg(windows)]
             {
                 use raw_window_handle::HasWindowHandle;
@@ -96,9 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             cx.new(|cx| MainWindowView::new(st_main, th_main, window, cx))
-        })
-        .expect("Failed to open main window")
-        .0;
+        });
 
         // Spawn Background Auto-Detection Loop AFTER UI window is created (UI opens first!)
         let auto_state = app_state.clone();
@@ -220,7 +218,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _keep_tray = tray_icon;
         let _keep_status_item = status_item;
 
-        cx.spawn(async move |cx| loop {
+        cx.spawn(async move |cx| {
+            let Ok((main_handle, _)) = main_window_task.await else {
+                coord_state.shutdown_signal.store(true, Ordering::SeqCst);
+                let _ = cx.update(|cx| cx.quit());
+                return;
+            };
+            loop {
             cx.background_executor().timer(Duration::from_millis(30)).await;
 
             // 1. Update Tray tooltip & status item
@@ -266,7 +270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             // 3. Tray Toast on minimize (bottom-right of main screen)
             if TRAY_TOAST_PENDING.swap(false, Ordering::SeqCst) {
-                let _ = cx.update(|cx| {
+                let toast_task = cx.update(|cx| {
                     let (screen_w, screen_h) = cx
                         .primary_display()
                         .map(|d| (f32::from(d.bounds().size.width), f32::from(d.bounds().size.height)))
@@ -284,7 +288,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         show: true,
                         ..Default::default()
                     };
-                    if let Ok((th, _)) = gpui_kit::open_window(toast_opts, cx, |window, cx| {
+                    gpui_kit::open_window(toast_opts, cx, |window, cx| {
                         #[cfg(windows)]
                         {
                             use raw_window_handle::HasWindowHandle;
@@ -295,16 +299,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                         cx.new(|_| TrayToastView::new())
-                    }) {
-                        cx.spawn(async move |cx| {
-                            cx.background_executor().timer(Duration::from_secs(4)).await;
-                            let _ = cx.update(|cx| {
-                                let _ = th.update(cx, |_, w, _| w.remove_window());
-                            });
-                        })
-                        .detach();
-                    }
+                    })
                 });
+                cx.spawn(async move |cx| {
+                    if let Ok((th, _)) = toast_task.await {
+                        cx.background_executor().timer(Duration::from_secs(4)).await;
+                        let _ = cx.update(|cx| {
+                            let _ = th.update(cx, |_, w, _| w.remove_window());
+                        });
+                    }
+                })
+                .detach();
             }
 
             // 4. On-Demand HUD Overlay lifecycle (only spawned when active/previewing!)
@@ -314,7 +319,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             if wants_overlay && overlay_handle.is_none() {
                 let st_ov = coord_state.clone();
-                let _ = cx.update(|cx| {
+                let ov_task = cx.update(|cx| {
                     let cfg = AppConfig::load().unwrap_or_default();
                     let ov_bounds = if cfg.hud_x >= 0 && cfg.hud_y >= 0 {
                         Bounds::new(
@@ -339,7 +344,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         show: true,
                         ..Default::default()
                     };
-                    if let Ok((handle, _)) = gpui_kit::open_window(ov_opts, cx, move |window, cx| {
+                    gpui_kit::open_window(ov_opts, cx, move |window, cx| {
                         #[cfg(windows)]
                         {
                             use raw_window_handle::HasWindowHandle;
@@ -354,10 +359,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                         cx.new(|cx| HudOverlayView::new(st_ov, cx))
-                    }) {
-                        overlay_handle = Some(handle);
-                    }
+                    })
                 });
+                if let Ok((handle, _)) = ov_task.await {
+                    overlay_handle = Some(handle);
+                }
             } else if !wants_overlay {
                 if let Some(handle) = overlay_handle.take() {
                     OVERLAY_HWND.store(0, Ordering::SeqCst);
@@ -376,6 +382,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = cx.update(|cx| cx.quit());
                 return;
             }
+        }
         })
         .detach();
     });

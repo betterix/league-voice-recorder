@@ -3192,9 +3192,9 @@ impl MainWindowView {
             );
         }
 
-        // 4. Onboarding Walkthrough Modal (6 steps + Step 1 Language Picker + Spotlight)
+        // 4. Onboarding Walkthrough Modal (7 steps + Step 1 Language Picker + Spotlight)
         if self.onboarding_open {
-            let step = self.onboarding_step.min(5);
+            let step = self.onboarding_step.min(6);
             let title_key = format!("onboarding.s{}_title", step + 1);
             let body_key = format!("onboarding.s{}_body", step + 1);
             let step_str = (step + 1).to_string();
@@ -3224,7 +3224,7 @@ impl MainWindowView {
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(t.teal_accent)
-                                .child(tr_params("onboarding.step_badge", &[("current", &step_str), ("total", "6")])),
+                                .child(tr_params("onboarding.step_badge", &[("current", &step_str), ("total", "7")])),
                         )
                         .child(
                             Self::ui_btn_small("ob-skip", tr("onboarding.skip"), t)
@@ -3276,7 +3276,7 @@ impl MainWindowView {
                             div()
                                 .flex()
                                 .gap(px(6.0))
-                                .children((0..6).map(|i| {
+                                .children((0..7).map(|i| {
                                     div()
                                         .w(px(8.0))
                                         .h(px(8.0))
@@ -3294,8 +3294,15 @@ impl MainWindowView {
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.onboarding_step = this.onboarding_step.saturating_sub(1);
                                                 let next_tab = match this.onboarding_step {
-                                                    4 => ActiveTab::Recordings,
-                                                    5 => ActiveTab::Settings,
+                                                    4 => {
+                                                        this.recordings_sub_tab = RecordingsSubTab::Audio;
+                                                        ActiveTab::Recordings
+                                                    }
+                                                    5 => {
+                                                        this.recordings_sub_tab = RecordingsSubTab::Pov;
+                                                        ActiveTab::Recordings
+                                                    }
+                                                    6 => ActiveTab::Settings,
                                                     _ => ActiveTab::Log,
                                                 };
                                                 if this.active_tab != next_tab {
@@ -3316,7 +3323,7 @@ impl MainWindowView {
                                         "ob-next",
                                         if step == 0 {
                                             tr("onboarding.start")
-                                        } else if step == 5 {
+                                        } else if step == 6 {
                                             tr("onboarding.finish")
                                         } else {
                                             tr("onboarding.next")
@@ -3328,7 +3335,7 @@ impl MainWindowView {
                                         true,
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.onboarding_step >= 5 {
+                                        if this.onboarding_step >= 6 {
                                             this.onboarding_open = false;
                                             this.cfg.onboarding_completed = true;
                                             let _ = this.cfg.save();
@@ -3341,8 +3348,15 @@ impl MainWindowView {
                                         } else {
                                             this.onboarding_step += 1;
                                             let next_tab = match this.onboarding_step {
-                                                4 => ActiveTab::Recordings,
-                                                5 => ActiveTab::Settings,
+                                                4 => {
+                                                    this.recordings_sub_tab = RecordingsSubTab::Audio;
+                                                    ActiveTab::Recordings
+                                                }
+                                                5 => {
+                                                    this.recordings_sub_tab = RecordingsSubTab::Pov;
+                                                    ActiveTab::Recordings
+                                                }
+                                                6 => ActiveTab::Settings,
                                                 _ => ActiveTab::Log,
                                             };
                                             if this.active_tab != next_tab {
@@ -3395,7 +3409,7 @@ impl MainWindowView {
                         .border_2()
                         .border_color(t.teal_accent),
                 ),
-                4 | 5 => Some(
+                4 | 5 | 6 => Some(
                     div()
                         .absolute()
                         .top(px(368.0))
@@ -3413,7 +3427,7 @@ impl MainWindowView {
                 1 => div().absolute().top(px(88.0)).right(px(20.0)).child(card),
                 2 => div().absolute().top(px(330.0)).left(px(20.0)).child(card),
                 3 => div().absolute().top(px(330.0)).right(px(20.0)).child(card),
-                4 | 5 => div().absolute().top(px(120.0)).left(px(0.0)).right(px(0.0)).flex().justify_center().child(card),
+                4 | 5 | 6 => div().absolute().top(px(120.0)).left(px(0.0)).right(px(0.0)).flex().justify_center().child(card),
                 _ => div().absolute().inset_0().flex().items_center().justify_center().child(card),
             };
 

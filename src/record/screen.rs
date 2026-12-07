@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED};
 use windows_capture::{
     capture::{CaptureControl, Context, GraphicsCaptureApiHandler},
     frame::Frame,
@@ -75,10 +75,85 @@ impl PovAudioBuffer {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PovCodec {
+    Av1,
+    Hevc,
+    H264,
+}
+
+impl PovCodec {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Av1 => "AV1 [GPU]",
+            Self::Hevc => "HEVC/H.265 [GPU]",
+            Self::H264 => "H.264 High",
+        }
+    }
+
+    fn subtype(self) -> windows::core::GUID {
+        match self {
+            Self::Av1 => MFVideoFormat_AV1,
+            Self::Hevc => MFVideoFormat_HEVC,
+            Self::H264 => MFVideoFormat_H264,
+        }
+    }
+}
+
+unsafe fn has_hardware_encoder(subtype: &windows::core::GUID) -> bool {
+    let out_type = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: *subtype,
+    };
+    let mut activates: *mut Option<IMFActivate> = std::ptr::null_mut();
+    let mut count: u32 = 0;
+    let ok = unsafe {
+        MFTEnumEx(
+            MFT_CATEGORY_VIDEO_ENCODER,
+            MFT_ENUM_FLAG_HARDWARE,
+            None,
+            Some(&out_type),
+            &mut activates,
+            &mut count,
+        )
+    };
+    if !activates.is_null() {
+        unsafe {
+            let slice = std::slice::from_raw_parts_mut(activates, count as usize);
+            for item in slice {
+                drop(item.take());
+            }
+            CoTaskMemFree(Some(activates as *const _));
+        }
+    }
+    ok.is_ok() && count > 0
+}
+
+fn ensure_mf_started() {
+    static MF_INIT: std::sync::Once = std::sync::Once::new();
+    MF_INIT.call_once(|| unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _ = MFStartup(MF_VERSION, MFSTARTUP_FULL);
+    });
+}
+
+unsafe fn detect_codec_candidates() -> Vec<PovCodec> {
+    let mut list = Vec::with_capacity(3);
+    if unsafe { has_hardware_encoder(&MFVideoFormat_AV1) } {
+        list.push(PovCodec::Av1);
+    }
+    if unsafe { has_hardware_encoder(&MFVideoFormat_HEVC) } {
+        list.push(PovCodec::Hevc);
+    }
+    list.push(PovCodec::H264);
+    list
+}
+
 struct MfSinkWriter {
     writer: IMFSinkWriter,
     video_stream: u32,
     audio_stream: u32,
+    codec: PovCodec,
     width: u32,
     height: u32,
     target_fps: u32,
@@ -103,6 +178,49 @@ impl MfSinkWriter {
         d3d_device: ID3D11Device,
         d3d_context: ID3D11DeviceContext,
     ) -> windows::core::Result<Self> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            ensure_mf_started();
+        }
+
+        let candidates = unsafe { detect_codec_candidates() };
+        let mut last_err = None;
+        for codec in candidates {
+            let _ = std::fs::remove_file(output_path);
+            match unsafe {
+                Self::create_with_codec(
+                    output_path,
+                    in_width,
+                    in_height,
+                    bitrate_mbps,
+                    target_fps,
+                    t0_qpc,
+                    d3d_device.clone(),
+                    d3d_context.clone(),
+                    codec,
+                )
+            } {
+                Ok(sw) => return Ok(sw),
+                Err(e) => {
+                    warn!("POV {} encoder unavailable ({:?}), trying next fallback...", codec.label(), e);
+                    last_err = Some(e);
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| windows::core::Error::from_thread()))
+    }
+
+    unsafe fn create_with_codec(
+        output_path: &Path,
+        in_width: u32,
+        in_height: u32,
+        bitrate_mbps: u32,
+        target_fps: u32,
+        t0_qpc: i64,
+        d3d_device: ID3D11Device,
+        d3d_context: ID3D11DeviceContext,
+        codec: PovCodec,
+    ) -> windows::core::Result<Self> {
         let fps = if target_fps >= 45 { 60_u64 } else { 30_u64 };
         // Cap output at 1080p (1080p stays native 1:1; >1080p scales down preserving aspect ratio)
         let (out_width, out_height) = if in_height > 1080 {
@@ -112,17 +230,19 @@ impl MfSinkWriter {
             (in_width, in_height)
         };
         let quality_val: u32 = match bitrate_mbps {
-            0..=4 => 48,
-            5..=6 => 54,
-            7..=8 => 60,
-            _ => 66,
+            0..=4 => 42,
+            5..=6 => 48,
+            _ => 55,
         };
-        let avg_bitrate_bps = (bitrate_mbps.clamp(2, 16) * 400_000).max(1_500_000);
+        let base_bitrate = (bitrate_mbps.clamp(2, 16) * 300_000).max(1_000_000);
+        let avg_bitrate_bps = match codec {
+            PovCodec::Av1 => (base_bitrate * 65 / 100).max(750_000),
+            PovCodec::Hevc => (base_bitrate * 75 / 100).max(850_000),
+            PovCodec::H264 => base_bitrate,
+        };
+        let gop_size = (fps * 4) as u32; // 4-second GOP (YouTube/Twitch VOD style)
 
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
-
             if let Ok(mt) = d3d_device.cast::<ID3D11Multithread>() {
                 let _ = mt.SetMultithreadProtected(true);
             }
@@ -146,10 +266,13 @@ impl MfSinkWriter {
             let writer: IMFSinkWriter =
                 MFCreateSinkWriterFromURL(PCWSTR(path_utf16.as_ptr()), None, attrs.as_ref())?;
 
-            // Stream 0: H.264 720p video output (Quality-based VBR on GPU)
+            // Stream 0: Auto-selected GPU video output (AV1 -> HEVC -> H.264 High Profile)
             let video_out: IMFMediaType = MFCreateMediaType()?;
             video_out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-            video_out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
+            video_out.SetGUID(&MF_MT_SUBTYPE, &codec.subtype())?;
+            if codec == PovCodec::H264 {
+                video_out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+            }
             video_out.SetUINT32(&MF_MT_AVG_BITRATE, avg_bitrate_bps)?;
             video_out.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
             video_out.SetUINT64(&MF_MT_FRAME_SIZE, ((out_width as u64) << 32) | (out_height as u64))?;
@@ -167,25 +290,31 @@ impl MfSinkWriter {
             video_in.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1_u64 << 32) | 1_u64)?;
 
             let mut enc_params: Option<IMFAttributes> = None;
-            if MFCreateAttributes(&mut enc_params, 2).is_ok() {
+            if MFCreateAttributes(&mut enc_params, 6).is_ok() {
                 if let Some(ref ep) = enc_params {
                     let _ = ep.SetUINT32(
                         &CODECAPI_AVEncCommonRateControlMode,
                         eAVEncCommonRateControlMode_Quality.0 as u32,
                     );
                     let _ = ep.SetUINT32(&CODECAPI_AVEncCommonQuality, quality_val);
+                    let _ = ep.SetUINT32(&CODECAPI_AVEncCommonQualityVsSpeed, 75);
+                    if codec == PovCodec::H264 {
+                        let _ = ep.SetUINT32(&CODECAPI_AVEncH264CABACEnable, 1);
+                    }
+                    let _ = ep.SetUINT32(&CODECAPI_AVEncMPVDefaultBPictureCount, 2);
+                    let _ = ep.SetUINT32(&CODECAPI_AVEncMPVGOPSize, gop_size);
                 }
             }
             writer.SetInputMediaType(video_stream, &video_in, enc_params.as_ref())?;
 
-            // Stream 1: AAC audio output (48kHz stereo 128 kbps)
+            // Stream 1: AAC audio output (48kHz stereo 96 kbps — optimal for voice)
             let audio_out: IMFMediaType = MFCreateMediaType()?;
             audio_out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
             audio_out.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
             audio_out.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
             audio_out.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 48_000)?;
             audio_out.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
-            audio_out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16_000)?;
+            audio_out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 12_000)?;
             let audio_stream = writer.AddStream(&audio_out)?;
 
             // Stream 1 input: 16-bit 48kHz stereo PCM
@@ -205,6 +334,7 @@ impl MfSinkWriter {
                 writer,
                 video_stream,
                 audio_stream,
+                codec,
                 width: in_width,
                 height: in_height,
                 target_fps: fps as u32,
@@ -296,9 +426,19 @@ impl MfSinkWriter {
 
     unsafe fn finalize_and_shutdown(self) -> windows::core::Result<()> {
         unsafe {
-            let res = self.writer.Finalize();
-            drop(self.writer);
-            let _ = MFShutdown();
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let Self {
+                writer,
+                _dxgi_mgr,
+                d3d_context,
+                d3d_device,
+                ..
+            } = self;
+            let res = writer.Finalize();
+            drop(writer);
+            drop(_dxgi_mgr);
+            drop(d3d_context);
+            drop(d3d_device);
             CoUninitialize();
             res
         }
@@ -686,10 +826,12 @@ impl GraphicsCaptureApiHandler for PovScreenCapture {
     type Error = Box<dyn std::error::Error + Send + Sync>;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
+        // `windows-capture` 2.0.1 exposes `windows` 0.62 COM wrappers while the crate uses `windows` 0.101;
+        // both are `#[repr(transparent)]` `IUnknown` pointers with identical ABI and Drop semantics.
         Ok(Self {
             flags: ctx.flags,
-            d3d_device: ctx.device,
-            d3d_context: ctx.device_context,
+            d3d_device: unsafe { std::mem::transmute(ctx.device) },
+            d3d_context: unsafe { std::mem::transmute(ctx.device_context) },
             was_paused: false,
             pause_start_qpc: 0,
             paused_qpc_total: 0,
@@ -753,9 +895,10 @@ impl GraphicsCaptureApiHandler for PovScreenCapture {
                 } {
                     Ok(sw) => {
                         info!(
-                            "🎥 POV GPU IMFSinkWriter initialized ({}x{} 1080p H.264 VBR {} FPS + AAC, QPC t0={}) -> {:?}",
+                            "🎥 POV GPU IMFSinkWriter initialized ({}x{} 1080p {} VBR {} FPS + AAC, QPC t0={}) -> {:?}",
                             w,
                             h,
+                            sw.codec.label(),
                             fps,
                             frame_qpc,
                             self.flags.output_path
@@ -773,8 +916,9 @@ impl GraphicsCaptureApiHandler for PovScreenCapture {
             }
 
             if let Some(ref mut sw) = *guard {
+                let tex_0101: &ID3D11Texture2D = unsafe { std::mem::transmute(src_tex) };
                 if let Err(e) = unsafe {
-                    sw.write_video_frame_gpu(src_tex, frame_qpc, self.paused_qpc_total)
+                    sw.write_video_frame_gpu(tex_0101, frame_qpc, self.paused_qpc_total)
                 } {
                     warn!("GPU IMFSinkWriter video write warning: {:?}", e);
                 }
@@ -927,12 +1071,6 @@ impl ScreenRecorderHandle {
     pub fn finish_and_save(mut self, final_path: &Path) -> Result<bool, String> {
         self.stop_flag.store(true, Ordering::Relaxed);
         self._mic_stream = None;
-        if let Some(h) = self.loopback_thread.take() {
-            let _ = h.join();
-        }
-        if let Some(h) = self.mux_thread.take() {
-            let _ = h.join();
-        }
         if let Some(ctrl) = self.control.take() {
             let res = match ctrl {
                 CaptureBackend::Window(c) => c.stop(),
@@ -941,6 +1079,12 @@ impl ScreenRecorderHandle {
             if let Err(e) = res {
                 warn!("Screen capture stop warning: {}", e);
             }
+        }
+        if let Some(h) = self.loopback_thread.take() {
+            let _ = h.join();
+        }
+        if let Some(h) = self.mux_thread.take() {
+            let _ = h.join();
         }
 
         if let Ok(mut guard) = self.sink.lock() {
@@ -997,5 +1141,72 @@ impl ScreenRecorderHandle {
             }
         }
         let _ = std::fs::remove_file(&self.temp_mp4_path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn bench_pov_codec_comparison() {
+        ensure_mf_started();
+        let temp_dir = std::env::temp_dir().join("lvr_pov_bench");
+        let _ = std::fs::create_dir_all(&temp_dir);
+
+        let has_av1 = unsafe { has_hardware_encoder(&MFVideoFormat_AV1) };
+        let has_hevc = unsafe { has_hardware_encoder(&MFVideoFormat_HEVC) };
+        println!("Hardware encoders detected -> AV1: {}, HEVC: {}", has_av1, has_hevc);
+
+        let run_case = |label: &str, bitrate_mbps: u32, fps: u32| -> u64 {
+            let pause_flag = Arc::new(AtomicBool::new(false));
+            let out_path = temp_dir.join(format!("{}.mp4", label.replace(' ', "_")));
+            let _ = std::fs::remove_file(&out_path);
+            eprintln!("[bench] starting {}", label);
+            let handle = ScreenRecorderHandle::start(&temp_dir, pause_flag, bitrate_mbps, fps, None, None)
+                .expect("start ScreenRecorderHandle");
+            eprintln!("[bench] sleeping 6s for {}", label);
+            std::thread::sleep(Duration::from_secs(6));
+            eprintln!("[bench] finishing {}", label);
+            let saved = handle.finish_and_save(&out_path).expect("finish_and_save");
+            eprintln!("[bench] finished {} -> saved={}", label, saved);
+            assert!(saved, "Expected {} to save valid MP4", label);
+            let bytes = std::fs::metadata(&out_path).unwrap().len();
+            let _ = std::fs::remove_file(&out_path);
+            bytes
+        };
+
+        let old_high_bytes = run_case("old_8mbps_60fps", 8, 60);
+        let mid_bytes = run_case("mid_6mbps_30fps", 6, 30);
+        let new_rec_bytes = run_case("new_4mbps_30fps", 4, 30);
+
+        let report = |name: &str, bytes: u64| {
+            let mb = bytes as f64 / (1024.0 * 1024.0);
+            let mb_per_min = mb * 10.0; // 6s * 10 = 60s
+            let mb_per_30m = mb_per_min * 30.0;
+            println!(
+                "{:<22} | 6s: {:>6.2} MB | {:>6.2} MB/min | 30m game: {:>7.1} MB ({:.2} GB)",
+                name,
+                mb,
+                mb_per_min,
+                mb_per_30m,
+                mb_per_30m / 1024.0
+            );
+        };
+
+        println!("\n=== Real GPU POV Storage Benchmark (6s Live Capture Each) ===");
+        report("8 Mbps 60 FPS", old_high_bytes);
+        report("6 Mbps 30 FPS", mid_bytes);
+        report("4 Mbps 30 FPS (Rec)", new_rec_bytes);
+
+        let saved_vs_high = (1.0 - (new_rec_bytes as f64 / old_high_bytes as f64)) * 100.0;
+        let saved_vs_mid = (1.0 - (new_rec_bytes as f64 / mid_bytes as f64)) * 100.0;
+        println!(
+            "Savings: {:.1}% smaller vs 8M/60fps | {:.1}% smaller vs 6M/30fps\n",
+            saved_vs_high, saved_vs_mid
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
