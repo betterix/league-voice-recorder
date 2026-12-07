@@ -118,7 +118,7 @@ league-voice-recorder/
 │
 └── dist/                    # Compiled distribution binaries (staged releases)
     ├── LeagueVoiceRecorder.exe
-    └── LeagueVoiceRecorder_0.7.3_x64-setup.exe
+    └── LeagueVoiceRecorder_0.7.4_x64-setup.exe
 ```
 
 ---

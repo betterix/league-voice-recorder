@@ -5,11 +5,9 @@ use tokio::time::{sleep, Duration};
 use tracing::{info, warn};
 
 use crate::config::AppConfig;
-use crate::lcu::live_api::sanitize_champion_for_filename;
 use crate::lcu::{LiveApiClient, LcuCredentials};
 use crate::replay::{ReplayApiClient, RoflProcessDetector};
 use crate::audio::{AudioCaptureManager, AudioFinalizer};
-use crate::record::ScreenRecorderHandle;
 use crate::scrim_meta::ScrimMetadata;
 
 pub struct LeagueRecorder {
@@ -123,8 +121,6 @@ impl LeagueRecorder {
         let mut real_game_id: Option<String> = None;
         let mut active_champion: Option<String> = None;
         let mut last_champ_poll = Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now);
-        let mut screen_recorder: Option<ScreenRecorderHandle> = None;
-        let screen_pause_flag = Arc::new(AtomicBool::new(false));
         let mut active_patch = LcuCredentials::fetch_current_patch().await;
         if !active_patch.is_empty() {
             update_patch(Some(active_patch.clone()));
@@ -189,9 +185,6 @@ impl LeagueRecorder {
                         update_status("IDLE", "");
                         update_clock(None);
                         update_champion(None);
-                        if let Some(sr) = screen_recorder.take() {
-                            sr.abort();
-                        }
                         let (loop_path, mic_path, _) = audio_capture.stop_and_take_files();
                         let _ = std::fs::remove_file(loop_path);
                         let _ = std::fs::remove_file(mic_path);
@@ -221,37 +214,15 @@ impl LeagueRecorder {
                             let base_secs = (first_game_time % 60.0).floor() as u32;
                             update_base_time(Some(format!("{:02}:{:02}", base_mins, base_secs)));
 
-                            // Stop preview and engage requested capture pipelines (voice / screen / both — completely independent)
+                            // Stop preview and engage audio capture pipeline
                             audio_capture.stop_preview();
-                            if self.config.record_voice() {
-                                if let Err(e) = audio_capture.start(mic_target, discord_muted.clone()) {
-                                    warn!("Audio capture start warning: {}", e);
-                                } else {
-                                    capture_started = true;
-                                }
-                            }
-                            if self.config.record_screen() {
-                                let pov_dir = self.config.record_folder.join("pov_record");
-                                screen_pause_flag.store(false, Ordering::Relaxed);
-                                match ScreenRecorderHandle::start(
-                                    &pov_dir,
-                                    screen_pause_flag.clone(),
-                                    self.config.pov_bitrate_mbps,
-                                    self.config.pov_fps,
-                                    mic_target,
-                                    discord_muted.clone(),
-                                ) {
-                                    Ok(handle) => {
-                                        screen_recorder = Some(handle);
-                                        info!("🎥 POV screen recording engaged -> {:?}", pov_dir);
-                                    }
-                                    Err(e) => {
-                                        warn!("POV screen capture start warning: {}", e);
-                                    }
-                                }
+                            if let Err(e) = audio_capture.start(mic_target, discord_muted.clone()) {
+                                warn!("Audio capture start warning: {}", e);
+                            } else {
+                                capture_started = true;
                             }
                             self.is_recording.store(true, Ordering::SeqCst);
-                            info!("🎙️ Match clock active (game_time = {:.3}): recording mode = {}.", game_time, self.config.recording_mode);
+                            info!("🎙️ Match clock active (game_time = {:.3}).", game_time);
 
                             if active_champion.is_none() {
                                 if let Some(champ) = self.live_client.fetch_active_champion().await {
@@ -334,7 +305,6 @@ impl LeagueRecorder {
                                 if capture_started {
                                     audio_capture.pause_and_truncate_lag(280, 48000);
                                 }
-                                screen_pause_flag.store(true, Ordering::Relaxed);
                                 update_status("PAUSED", &format!("Match paused ({})", time_str));
                             }
                         } else if game_time > last_game_time {
@@ -346,7 +316,6 @@ impl LeagueRecorder {
                                 if capture_started {
                                     audio_capture.resume();
                                 }
-                                screen_pause_flag.store(false, Ordering::Relaxed);
                             }
                             update_status("RECORDING", &detail_text);
                         }
@@ -388,8 +357,8 @@ impl LeagueRecorder {
             }
         }
 
-        // Ensure Game ID is resolved before naming either .mp3 or .mp4
-        if (capture_started || screen_recorder.is_some()) && real_game_id.is_none() {
+        // Ensure Game ID is resolved before naming the .mp3
+        if capture_started && real_game_id.is_none() {
             if let Some(creds) = LcuCredentials::find_active() {
                 if let Ok(gid) = creds.get_game_id().await {
                     real_game_id = Some(gid);
@@ -462,43 +431,9 @@ impl LeagueRecorder {
             audio_capture.stop_preview();
         }
 
-        if let Some(sr) = screen_recorder.take() {
-            update_status("SAVING", "Finalizing POV video...");
-            let champ_slug = sanitize_champion_for_filename(
-                active_champion.as_deref().unwrap_or("Unknown"),
-            );
-            let pov_dir = self.config.record_folder.join("pov_record");
-            let mut pov_path = pov_dir.join(format!("{}_{}.mp4", resolved_base_id, champ_slug));
-            let mut counter = 1;
-            while pov_path.exists() {
-                pov_path = pov_dir.join(format!("{}_{}_{}.mp4", resolved_base_id, champ_slug, counter));
-                counter += 1;
-            }
-            match sr.finish_and_save(&pov_path) {
-                Ok(true) => {
-                    let fname = pov_path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("pov.mp4")
-                        .to_string();
-                    info!("✅ POV screen recording saved successfully: {:?}", pov_path);
-                    saved_label = Some(match saved_label {
-                        Some(prev) => format!("{} + {}", prev, fname),
-                        None => fname,
-                    });
-                }
-                Ok(false) => {
-                    info!("POV screen recorder stopped with no video frames.");
-                }
-                Err(e) => {
-                    warn!("Failed to finalize POV MP4: {}", e);
-                }
-            }
-        }
-
         if let Some(label) = saved_label {
-            // Capture LCU End-of-Game JSON (`match_data/{game_id}.json`) only when voice/MP3 recording is enabled
-            if in_match && self.config.record_voice() {
+            // Capture LCU End-of-Game JSON (`match_data/{game_id}.json`)
+            if in_match {
                 let max_attempts = if stop_signal.load(Ordering::Relaxed) { 1 } else { 16 };
                 if let Some(creds) = LcuCredentials::find_active() {
                     if let Some(eog_json) = creds.fetch_eog_stats_with_retry(max_attempts).await {

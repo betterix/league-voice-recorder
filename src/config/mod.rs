@@ -58,12 +58,6 @@ pub struct AppConfig {
     pub discord_ipc_token: String,
     #[serde(default = "default_false")]
     pub onboarding_completed: bool,
-    #[serde(default = "default_recording_mode")]
-    pub recording_mode: String,
-    #[serde(default = "default_pov_bitrate_mbps")]
-    pub pov_bitrate_mbps: u32,
-    #[serde(default = "default_pov_fps")]
-    pub pov_fps: u32,
 }
 
 fn default_target_pid() -> i32 { -1 }
@@ -85,9 +79,6 @@ fn default_false() -> bool { false }
 fn default_hud_opacity() -> f32 { 0.85 }
 fn default_neg_one() -> i32 { -1 }
 fn default_audio_format() -> String { "mp3".to_string() }
-fn default_recording_mode() -> String { "voice_only".to_string() }
-fn default_pov_bitrate_mbps() -> u32 { 4 }
-fn default_pov_fps() -> u32 { 30 }
 
 impl Default for AppConfig {
     fn default() -> Self {
@@ -117,21 +108,11 @@ impl Default for AppConfig {
             remote_api_key: String::new(),
             discord_ipc_token: String::new(),
             onboarding_completed: false,
-            recording_mode: default_recording_mode(),
-            pov_bitrate_mbps: default_pov_bitrate_mbps(),
-            pov_fps: default_pov_fps(),
         }
     }
 }
 
 impl AppConfig {
-    pub fn record_voice(&self) -> bool {
-        self.recording_mode != "screen_only"
-    }
-
-    pub fn record_screen(&self) -> bool {
-        self.recording_mode == "screen_only" || self.recording_mode == "both"
-    }
 
     pub fn config_path() -> PathBuf {
         if let Ok(override_path) = std::env::var("LVR_CONFIG_PATH") {

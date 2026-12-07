@@ -24,7 +24,7 @@ use league_voice_recorder::scrim_meta::ScrimMetadata;
 use league_voice_recorder::updater;
 
 use crate::app_backend::{
-    self, AppState, DownloadProgress, PlaybackStateDto, PovRecordingItem, RecordingItem,
+    self, AppState, DownloadProgress, PlaybackStateDto, RecordingItem,
     SystemHealthDto, TelemetryDto,
 };
 use crate::ui::theme::{HextechTheme, tr, tr_params};
@@ -34,12 +34,6 @@ pub enum ActiveTab {
     Log,
     Recordings,
     Settings,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RecordingsSubTab {
-    Audio,
-    Pov,
 }
 
 pub struct MainWindowView {
@@ -76,9 +70,7 @@ pub struct MainWindowView {
     pub telemetry: TelemetryDto,
 
     // Recordings & Cloud
-    pub recordings_sub_tab: RecordingsSubTab,
     pub recordings: Vec<RecordingItem>,
-    pub pov_recordings: Vec<PovRecordingItem>,
     pub remote_cache: Vec<CloudRecordingDto>,
     pub cloud_role: String,
     pub cloud_test_status: String,
@@ -86,7 +78,6 @@ pub struct MainWindowView {
     pub is_syncing_remote: bool,
     pub is_downloading_all: bool,
     pub uploading_ids: std::collections::HashSet<String>,
-    pub uploading_pov_files: std::collections::HashSet<String>,
     pub downloading_ids: std::collections::HashSet<String>,
     pub deleting_remote_ids: std::collections::HashSet<String>,
     pub is_testing_cloud: bool,
@@ -434,9 +425,7 @@ impl MainWindowView {
                 app_version: format!("v{}", updater::CURRENT_VERSION),
                 ..Default::default()
             },
-            recordings_sub_tab: RecordingsSubTab::Audio,
             recordings: Vec::new(),
-            pov_recordings: Vec::new(),
             remote_cache: Vec::new(),
             cloud_role: "unknown".to_string(),
             cloud_test_status: String::new(),
@@ -444,7 +433,6 @@ impl MainWindowView {
             is_syncing_remote: false,
             is_downloading_all: false,
             uploading_ids: std::collections::HashSet::new(),
-            uploading_pov_files: std::collections::HashSet::new(),
             downloading_ids: std::collections::HashSet::new(),
             deleting_remote_ids: std::collections::HashSet::new(),
             is_testing_cloud: false,
@@ -539,7 +527,6 @@ impl MainWindowView {
                 view.cloud_role = role;
                 view.remote_cache = cached_remote;
                 view.recordings = app_backend::merge_recordings(local_recs, &view.remote_cache, &view.active_patch);
-                view.pov_recordings = app_backend::get_pov_recordings_sync(&view.remote_cache);
                 cx.notify();
             });
 
@@ -773,7 +760,6 @@ impl MainWindowView {
     pub fn rebuild_recordings_list(&mut self) {
         let local = app_backend::get_local_recordings_sync();
         self.recordings = app_backend::merge_recordings(local, &self.remote_cache, &self.active_patch);
-        self.pov_recordings = app_backend::get_pov_recordings_sync(&self.remote_cache);
     }
 
     pub fn refresh_recordings(&mut self, cx: &mut Context<Self>) {
@@ -1204,46 +1190,6 @@ impl MainWindowView {
                                 cx.notify();
                             })),
                     )
-                    .child({
-                        let mode = self.cfg.recording_mode.clone();
-                        let modes: [(&str, &str, &str); 3] = [
-                            ("rec-mode-voice", "voice_only", "🎙️ Voice Only"),
-                            ("rec-mode-screen", "screen_only", "🎥 Screen Only"),
-                            ("rec-mode-both", "both", "🎬 Both"),
-                        ];
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .p(px(3.0))
-                            .rounded(px(8.0))
-                            .bg(t.bg_card_inner)
-                            .border_1()
-                            .border_color(t.border_inner)
-                            .children(modes.into_iter().map(|(id, val, label)| {
-                                let active = mode == val;
-                                div()
-                                    .id(id)
-                                    .flex_1()
-                                    .py(px(4.0))
-                                    .rounded(px(6.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(11.0))
-                                    .font_weight(if active { FontWeight::BOLD } else { FontWeight::MEDIUM })
-                                    .text_color(if active { rgb(0xFFFFFF).into() } else { t.text_muted })
-                                    .bg(if active { t.red_btn } else { gpui_kit::transparent_black() })
-                                    .cursor_pointer()
-                                    .child(label)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.cfg.recording_mode = val.to_string();
-                                        let _ = this.cfg.save();
-                                        cx.notify();
-                                    }))
-                            }))
-                    })
                     .child(
                         div()
                             .w_full()
@@ -1516,7 +1462,6 @@ impl MainWindowView {
                                     .unwrap_or_default();
                                 let _ = view.update(cx, |v, cx| {
                                     v.recordings = app_backend::merge_recordings(local, &v.remote_cache, &v.active_patch);
-                                    v.pov_recordings = app_backend::get_pov_recordings_sync(&v.remote_cache);
                                     cx.notify();
                                 });
                             })
@@ -1753,17 +1698,8 @@ impl MainWindowView {
         let cloud_configured = !self.cfg.remote_server_url.is_empty() && !self.cfg.remote_api_key.is_empty();
         let can_upload = !cloud_configured || self.cloud_role == "admin" || self.cloud_role == "upload" || self.cloud_role == "unknown";
         let is_admin = self.cloud_role == "admin";
-        let is_pov_tab = self.recordings_sub_tab == RecordingsSubTab::Pov;
-        let pov_count = self.pov_recordings.len();
 
-        let summary = if is_pov_tab {
-            let ready_count = self.pov_recordings.iter().filter(|p| p.has_remote_mp3 && !p.pov_uploaded).count();
-            if cloud_configured {
-                format!("{} POV recording(s) ({} matched with server MP3)", pov_count, ready_count)
-            } else {
-                format!("{} POV recording(s)", pov_count)
-            }
-        } else if cloud_configured {
+        let summary = if cloud_configured {
             format!("{} local, {} remote scrim(s)", local_count, remote_count)
         } else {
             format!("{} local scrim(s)", local_count)
@@ -1784,51 +1720,6 @@ impl MainWindowView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .id("subtab-recs-audio")
-                            .px(px(10.0))
-                            .py(px(5.0))
-                            .rounded(px(7.0))
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::BOLD)
-                            .cursor_pointer()
-                            .bg(if !is_pov_tab { t.teal_accent } else { t.bg_card_inner })
-                            .text_color(if !is_pov_tab { rgb(0x0F172A).into() } else { t.text_muted })
-                            .border_1()
-                            .border_color(if !is_pov_tab { t.teal_accent } else { t.border_inner })
-                            .child(format!("🎵 Voice Recordings ({})", self.recordings.len()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.recordings_sub_tab = RecordingsSubTab::Audio;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("subtab-recs-pov")
-                            .px(px(10.0))
-                            .py(px(5.0))
-                            .rounded(px(7.0))
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::BOLD)
-                            .cursor_pointer()
-                            .bg(if is_pov_tab { t.teal_accent } else { t.bg_card_inner })
-                            .text_color(if is_pov_tab { rgb(0x0F172A).into() } else { t.text_muted })
-                            .border_1()
-                            .border_color(if is_pov_tab { t.teal_accent } else { t.border_inner })
-                            .child(format!("🎬 POV Recordings ({})", pov_count))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.recordings_sub_tab = RecordingsSubTab::Pov;
-                                this.rebuild_recordings_list();
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
                     .justify_between()
                     .child(div().text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_muted).child(summary))
                     .child(
@@ -1836,7 +1727,7 @@ impl MainWindowView {
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .when(!is_pov_tab && missing_count > 0, |d| {
+                            .when(missing_count > 0, |d| {
                                 let busy = self.is_downloading_all;
                                 d.child(
                                     Self::ui_btn(
@@ -1898,14 +1789,7 @@ impl MainWindowView {
                                     true,
                                 )
                                 .on_click(cx.listener(move |this, _, _, _| {
-                                    let target_dir = if is_pov_tab {
-                                        let p = this.cfg.record_folder.join("pov_record");
-                                        let _ = std::fs::create_dir_all(&p);
-                                        p
-                                    } else {
-                                        this.cfg.record_folder.clone()
-                                    };
-                                    let _ = std::process::Command::new("explorer").arg(target_dir).spawn();
+                                    let _ = std::process::Command::new("explorer").arg(&this.cfg.record_folder).spawn();
                                 })),
                             )
                             .child(
@@ -1914,9 +1798,7 @@ impl MainWindowView {
                             ),
                     ),
             )
-            .child(if is_pov_tab {
-                self.render_pov_recordings_list(cloud_configured, cx).into_any_element()
-            } else {
+            .child(
                 div()
                     .id("recordings-scroll")
                     .flex_1()
@@ -2203,236 +2085,7 @@ impl MainWindowView {
                                     }),
                             )
                     }))
-                    .into_any_element()
-            })
-    }
-
-    fn render_pov_recordings_list(&self, cloud_configured: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = self.theme;
-        div()
-            .id("pov-recordings-scroll")
-            .flex_1()
-            .overflow_y_scrollbar()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .when(self.pov_recordings.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .py(px(40.0))
-                        .text_size(px(13.0))
-                        .text_color(t.text_muted)
-                        .child("No POV screen recordings found in pov_record/ yet."),
-                )
-            })
-            .children(self.pov_recordings.iter().enumerate().map(|(idx, pov)| {
-                let fname = pov.filename.clone();
-                let fpath = pov.file_path.clone();
-                let gid = pov.game_id.clone();
-                let champ = pov.champion.clone();
-                let is_uploading = self.uploading_pov_files.contains(&fname);
-                let can_upload_pov = cloud_configured
-                    && pov.has_remote_mp3
-                    && !gid.is_empty()
-                    && !champ.is_empty()
-                    && !is_uploading;
-
-                let (badge_bg, badge_border, badge_fg, badge_text) = if pov.pov_uploaded {
-                    (
-                        rgba(0x10B9811F),
-                        rgba(0x10B9814D),
-                        t.green_text,
-                        "[POV Uploaded ✓]",
-                    )
-                } else if pov.has_remote_mp3 {
-                    (
-                        rgba(0x38BDF81F),
-                        rgba(0x38BDF84D),
-                        t.cyan_text,
-                        "[Server MP3 Found • Ready]",
-                    )
-                } else {
-                    (
-                        rgba(0x94A3B81F),
-                        rgba(0x94A3B840),
-                        t.text_muted,
-                        "[Waiting for Server MP3]",
-                    )
-                };
-
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(12.0))
-                    .py(px(9.0))
-                    .rounded(px(8.0))
-                    .bg(t.bg_card_inner)
-                    .border_1()
-                    .border_color(t.border_inner)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(t.text_main)
-                                            .child(format!("🎬 {}", fname)),
-                                    )
-                                    .child(
-                                        div()
-                                            .px(px(6.0))
-                                            .py(px(1.0))
-                                            .rounded(px(4.0))
-                                            .bg(rgba(0x6366F11F))
-                                            .border_1()
-                                            .border_color(rgba(0x6366F14D))
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(rgb(0xA5B4FC))
-                                            .child(format!("Game #{}", gid)),
-                                    )
-                                    .child(
-                                        div()
-                                            .px(px(6.0))
-                                            .py(px(1.0))
-                                            .rounded(px(4.0))
-                                            .bg(rgba(0xF59E0B1F))
-                                            .border_1()
-                                            .border_color(rgba(0xF59E0B4D))
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(t.amber_text)
-                                            .child(format!("⚔️ {}", champ)),
-                                    )
-                                    .child(
-                                        div()
-                                            .px(px(6.0))
-                                            .py(px(1.0))
-                                            .rounded(px(4.0))
-                                            .bg(badge_bg)
-                                            .border_1()
-                                            .border_color(badge_border)
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(badge_fg)
-                                            .child(badge_text),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(t.text_muted)
-                                    .child(format!("{} • {}", pov.size_str, pov.date_str)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child({
-                                let p = fpath.clone();
-                                Self::ui_btn(
-                                    ("pov-watch", idx),
-                                    "▶ Watch",
-                                    rgba(0x0284C726).into(),
-                                    rgba(0x0284C745).into(),
-                                    rgba(0x38BDF859).into(),
-                                    t.cyan_text,
-                                    false,
-                                )
-                                .on_click(cx.listener(move |_, _, _, _| {
-                                    let _ = std::process::Command::new("cmd")
-                                        .args(["/C", "start", "", &p.to_string_lossy()])
-                                        .spawn();
-                                }))
-                            })
-                            .when(cloud_configured && !(pov.pov_uploaded && pov.has_remote_mp3), |d| {
-                                let fname_u = fname.clone();
-                                let gid_u = gid.clone();
-                                let champ_u = champ.clone();
-                                let p_u = fpath.clone();
-                                d.child(
-                                    Self::ui_btn(
-                                        ("pov-upload", idx),
-                                        if is_uploading {
-                                            "⏳ Uploading...".to_string()
-                                        } else if pov.has_remote_mp3 {
-                                            "⬆ Upload POV".to_string()
-                                        } else {
-                                            "⏳ Need Server MP3".to_string()
-                                        },
-                                        if can_upload_pov { t.indigo_btn } else { t.bg_card },
-                                        if can_upload_pov { t.indigo_hover } else { t.bg_card },
-                                        if can_upload_pov { rgb(0x818CF8).into() } else { t.border_inner },
-                                        if can_upload_pov { rgb(0xFFFFFF).into() } else { t.text_muted },
-                                        can_upload_pov,
-                                    )
-                                    .when(!can_upload_pov, |b| b.opacity(0.55))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if !can_upload_pov {
-                                            return;
-                                        }
-                                        this.uploading_pov_files.insert(fname_u.clone());
-                                        cx.notify();
-                                        let st = this.state.clone();
-                                        let tokio = this.tokio_handle.clone();
-                                        let g2 = gid_u.clone();
-                                        let c2 = champ_u.clone();
-                                        let p2 = p_u.clone();
-                                        let f2 = fname_u.clone();
-                                        cx.spawn(async move |view, cx| {
-                                            let res = tokio
-                                                .spawn(async move {
-                                                    app_backend::cloud_upload_pov_async(g2, c2, p2, st).await
-                                                })
-                                                .await
-                                                .unwrap_or_else(|e| Err(e.to_string()));
-                                            if let Err(e) = res {
-                                                let _ = view.update(cx, |v, _| {
-                                                    v.state.log(&format!("❌ POV upload error: {}", e));
-                                                });
-                                            }
-                                            let _ = view.update(cx, |v, cx| {
-                                                v.uploading_pov_files.remove(&f2);
-                                                v.refresh_recordings(cx);
-                                            });
-                                        })
-                                        .detach();
-                                    })),
-                                )
-                            })
-                            .child({
-                                let p_d = fpath.clone();
-                                Self::ui_btn(
-                                    ("pov-del-local", idx),
-                                    "🗑 Delete",
-                                    rgba(0xEF44441F).into(),
-                                    rgba(0xEF444440).into(),
-                                    rgba(0xEF444459).into(),
-                                    t.red_text,
-                                    false,
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let _ = app_backend::delete_pov_recording_sync(&p_d);
-                                    this.refresh_recordings(cx);
-                                }))
-                            }),
-                    )
-            }))
+            )
     }
 
     fn render_settings_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2535,76 +2188,6 @@ impl MainWindowView {
                     row(tr("settings.language"), div().w(px(240.0)).child(Select::new(&self.lang_select)).into_any_element()).into_any_element(),
                     row(tr("settings.theme"), div().w(px(240.0)).child(Select::new(&self.theme_select)).into_any_element()).into_any_element(),
                     row(tr("settings.mic_device"), div().flex_1().child(Select::new(&self.mic_select)).into_any_element()).into_any_element(),
-                    row(
-                        "POV Video Quality:".to_string(),
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .children([4_u32, 6, 8].into_iter().map(|mbps| {
-                                let active = self.cfg.pov_bitrate_mbps == mbps;
-                                let label = if mbps == 4 {
-                                    "4 Mbps ★ Recommended".to_string()
-                                } else {
-                                    format!("{} Mbps", mbps)
-                                };
-                                div()
-                                    .id(format!("btn-pov-br-{}", mbps))
-                                    .px(px(10.0))
-                                    .py(px(4.0))
-                                    .rounded(px(6.0))
-                                    .text_size(px(11.0))
-                                    .font_weight(if active { FontWeight::BOLD } else { FontWeight::MEDIUM })
-                                    .text_color(if active { rgb(0xFFFFFF).into() } else { t.text_muted })
-                                    .bg(if active { t.blue_btn } else { t.bg_card_inner })
-                                    .border_1()
-                                    .border_color(if active { t.cyan_text } else { t.border_inner })
-                                    .cursor_pointer()
-                                    .child(label)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.cfg.pov_bitrate_mbps = mbps;
-                                        let _ = this.cfg.save();
-                                        cx.notify();
-                                    }))
-                            }))
-                            .into_any_element(),
-                    )
-                    .into_any_element(),
-                    row(
-                        "POV Frame Rate:".to_string(),
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .children([30_u32, 60].into_iter().map(|fps| {
-                                let active = (if self.cfg.pov_fps >= 45 { 60 } else { 30 }) == fps;
-                                let label = if fps == 30 {
-                                    "30 FPS ★ Recommended".to_string()
-                                } else {
-                                    format!("{} FPS", fps)
-                                };
-                                div()
-                                    .id(format!("btn-pov-fps-{}", fps))
-                                    .px(px(10.0))
-                                    .py(px(4.0))
-                                    .rounded(px(6.0))
-                                    .text_size(px(11.0))
-                                    .font_weight(if active { FontWeight::BOLD } else { FontWeight::MEDIUM })
-                                    .text_color(if active { rgb(0xFFFFFF).into() } else { t.text_muted })
-                                    .bg(if active { t.blue_btn } else { t.bg_card_inner })
-                                    .border_1()
-                                    .border_color(if active { t.cyan_text } else { t.border_inner })
-                                    .cursor_pointer()
-                                    .child(label)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.cfg.pov_fps = fps;
-                                        let _ = this.cfg.save();
-                                        cx.notify();
-                                    }))
-                            }))
-                            .into_any_element(),
-                    )
-                    .into_any_element(),
                 ],
             ))
             // Card 3: Match Automation
@@ -3192,9 +2775,9 @@ impl MainWindowView {
             );
         }
 
-        // 4. Onboarding Walkthrough Modal (7 steps + Step 1 Language Picker + Spotlight)
+        // 4. Onboarding Walkthrough Modal (6 steps + Step 1 Language Picker + Spotlight)
         if self.onboarding_open {
-            let step = self.onboarding_step.min(6);
+            let step = self.onboarding_step.min(5);
             let title_key = format!("onboarding.s{}_title", step + 1);
             let body_key = format!("onboarding.s{}_body", step + 1);
             let step_str = (step + 1).to_string();
@@ -3224,7 +2807,7 @@ impl MainWindowView {
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(t.teal_accent)
-                                .child(tr_params("onboarding.step_badge", &[("current", &step_str), ("total", "7")])),
+                                .child(tr_params("onboarding.step_badge", &[("current", &step_str), ("total", "6")])),
                         )
                         .child(
                             Self::ui_btn_small("ob-skip", tr("onboarding.skip"), t)
@@ -3276,7 +2859,7 @@ impl MainWindowView {
                             div()
                                 .flex()
                                 .gap(px(6.0))
-                                .children((0..7).map(|i| {
+                                .children((0..6).map(|i| {
                                     div()
                                         .w(px(8.0))
                                         .h(px(8.0))
@@ -3294,15 +2877,8 @@ impl MainWindowView {
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.onboarding_step = this.onboarding_step.saturating_sub(1);
                                                 let next_tab = match this.onboarding_step {
-                                                    4 => {
-                                                        this.recordings_sub_tab = RecordingsSubTab::Audio;
-                                                        ActiveTab::Recordings
-                                                    }
-                                                    5 => {
-                                                        this.recordings_sub_tab = RecordingsSubTab::Pov;
-                                                        ActiveTab::Recordings
-                                                    }
-                                                    6 => ActiveTab::Settings,
+                                                    4 => ActiveTab::Recordings,
+                                                    5 => ActiveTab::Settings,
                                                     _ => ActiveTab::Log,
                                                 };
                                                 if this.active_tab != next_tab {
@@ -3323,7 +2899,7 @@ impl MainWindowView {
                                         "ob-next",
                                         if step == 0 {
                                             tr("onboarding.start")
-                                        } else if step == 6 {
+                                        } else if step == 5 {
                                             tr("onboarding.finish")
                                         } else {
                                             tr("onboarding.next")
@@ -3335,7 +2911,7 @@ impl MainWindowView {
                                         true,
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.onboarding_step >= 6 {
+                                        if this.onboarding_step >= 5 {
                                             this.onboarding_open = false;
                                             this.cfg.onboarding_completed = true;
                                             let _ = this.cfg.save();
@@ -3348,15 +2924,8 @@ impl MainWindowView {
                                         } else {
                                             this.onboarding_step += 1;
                                             let next_tab = match this.onboarding_step {
-                                                4 => {
-                                                    this.recordings_sub_tab = RecordingsSubTab::Audio;
-                                                    ActiveTab::Recordings
-                                                }
-                                                5 => {
-                                                    this.recordings_sub_tab = RecordingsSubTab::Pov;
-                                                    ActiveTab::Recordings
-                                                }
-                                                6 => ActiveTab::Settings,
+                                                4 => ActiveTab::Recordings,
+                                                5 => ActiveTab::Settings,
                                                 _ => ActiveTab::Log,
                                             };
                                             if this.active_tab != next_tab {
@@ -3409,7 +2978,7 @@ impl MainWindowView {
                         .border_2()
                         .border_color(t.teal_accent),
                 ),
-                4 | 5 | 6 => Some(
+                4 | 5 => Some(
                     div()
                         .absolute()
                         .top(px(368.0))
@@ -3427,7 +2996,7 @@ impl MainWindowView {
                 1 => div().absolute().top(px(88.0)).right(px(20.0)).child(card),
                 2 => div().absolute().top(px(330.0)).left(px(20.0)).child(card),
                 3 => div().absolute().top(px(330.0)).right(px(20.0)).child(card),
-                4 | 5 | 6 => div().absolute().top(px(120.0)).left(px(0.0)).right(px(0.0)).flex().justify_center().child(card),
+                4 | 5 => div().absolute().top(px(120.0)).left(px(0.0)).right(px(0.0)).flex().justify_center().child(card),
                 _ => div().absolute().inset_0().flex().items_center().justify_center().child(card),
             };
 
