@@ -14,8 +14,6 @@ League Voice Recorder stores all settings, device preferences, and cloud credent
 ├── recordings/              # Output directory for processed scrim recordings
 │   ├── 8052864504.mp3       # Final 160kbps studio-grade MP3 scrim recording
 │   ├── 8052864505.mp3
-│   ├── pov_record/          # 1080p H.264 VBR POV MP4 recordings
-│   │   └── 8052864504_Ambessa.mp4
 │   └── match_data/          # LCU End-of-Game stats JSON backups
 │       └── 8052864504.json
 │
@@ -68,9 +66,6 @@ League Voice Recorder stores all settings, device preferences, and cloud credent
 | `hud_x`, `hud_y` | `Integer` | `100, 100` | Saved screen coordinate offsets for the floating HUD window. |
 | `auto_start_record`| `Boolean`| `true` | Automatically starts recording when a live match is detected. |
 | `auto_start_replay`| `Boolean`| `true` | Automatically synchronizes audio when a `.rofl` replay is launched. |
-| `recording_mode` | `String` | `"voice_only"` | Capture mode: `"voice_only"`, `"screen_only"`, or `"both"`. |
-| `pov_bitrate_mbps` | `Integer` | `4` | POV H.264 Quality VBR target (`4`, `6`, or `8` Mbps; `4` recommended). |
-| `pov_fps` | `Integer` | `30` | POV capture frame rate (`30` recommended or `60` FPS). |
 
 > [!NOTE]
 > **Replay Sync Offset**: Audio playback synchronization uses a hardcoded `+1.0s` offset (`target_time = state.time + 1.0s`) matching League of Legends replay engine video-to-audio latency. This calibration is completely automatic and requires zero manual adjustment.

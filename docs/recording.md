@@ -106,25 +106,6 @@ In tournament and scrim environments, games frequently pause (`/pause`):
 
 ---
 
-## 7. Zero-Copy GPU POV Screen Recording (`src/record/screen.rs`)
-
-### 7.1 Selectable Recording Modes & Mutual Exclusion
-- Users can choose between **🎙️ Voice Only**, **🎥 Screen Only**, and **🎬 Both** directly on the Record card (`config.recording_mode`).
-- Starting **Record** automatically stops **Replay Auto-Sync** if active (and vice versa) so recording and replay never conflict.
-- **Voice Only** / **Both** writes `recordings/{game_id}.mp3` for League Replay Auto-Sync, while **Screen Only** / **Both** writes `recordings/pov_record/{game_id}_{champion}.mp4` using the active champion detected from LiveClientData (`:2999/liveclientdata/allgamedata`). Both pipelines remain completely independent.
-
-### 7.2 Zero-Copy D3D11 + Media Foundation `IMFSinkWriter`
-- Captures the `League of Legends (TM) Client` window (with primary monitor fallback) via **Windows.Graphics.Capture** (`windows-capture`).
-- Passes GPU `ID3D11Texture2D` frames directly to Windows Media Foundation `IMFSinkWriter` via `IMFDXGIDeviceManager` (`MF_SINK_WRITER_D3D_MANAGER`) and `MFCreateDXGISurfaceBuffer` with `IMF2DBuffer::GetContiguousLength()` / `SetCurrentLength()`—avoiding CPU readback and keeping CPU usage low (~1–2%).
-- Encodes **1080p Quality-Based VBR H.264** (`eAVEncCommonRateControlMode_Quality`) configurable in Settings (**4 Mbps ★ Recommended**, **6 Mbps**, **8 Mbps**; **30 FPS ★ Recommended** or **60 FPS**).
-
-### 7.3 QPC-Locked Discord-Only Audio & Pause Continuity
-- Starts Discord-only WASAPI process loopback + the user's configured microphone (respecting Discord mute status) before arming video frame 0.
-- Aligns WASAPI `BufferInfo.timestamp` (100ns QPC) directly with WGC `frame.timestamp()` (`t0_qpc`), trimming or zero-padding the exact initial offset.
-- Tracks `paused_qpc_total` across `/pause` and unpause transitions so video and AAC audio stay continuous with zero freeze or drift.
-
----
-
-## 8. End-of-Game `match_data` Capture
+## 7. End-of-Game `match_data` Capture
 - When a live match concludes, the watcher queries the LCU End-of-Game endpoint (`GET /lol-end-of-game/v1/eog-stats-block`) with a short retry loop and saves the raw JSON locally to `recordings/match_data/{game_id}.json` (capped at `< 10 MB`).
-- If unavailable, it logs a warning without blocking `.mp3` or `.mp4` saving. Deleting a local recording also removes its matching `match_data/{game_id}.json`.
+- If unavailable, it logs a warning without blocking `.mp3` saving. Deleting a local recording also removes its matching `match_data/{game_id}.json`.
