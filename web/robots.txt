@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://betterix.github.io/league-voice-recorder/sitemap.xml
