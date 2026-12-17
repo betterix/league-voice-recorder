@@ -94,7 +94,6 @@ pub struct AppState {
     pub hud_overlay_enabled: Arc<AtomicBool>,
     pub base_game_time: Arc<Mutex<Option<String>>>,
     pub active_game_patch: Arc<Mutex<Option<String>>>,
-    pub active_champion: Arc<Mutex<Option<String>>>,
     pub update_progress: Arc<Mutex<Option<DownloadProgress>>>,
     pub shutdown_signal: Arc<AtomicBool>,
     pub tokio_handle: tokio::runtime::Handle,
@@ -109,33 +108,11 @@ impl Default for AppState {
 
         let discord_voice = Arc::new(DiscordVoiceState::new());
         let shutdown_signal = Arc::new(AtomicBool::new(false));
-        discord_voice.clone().spawn_watcher(shutdown_signal.clone());
 
         let initial_cfg = AppConfig::load().unwrap_or_default();
         let preview_capture = Arc::new(Mutex::new(AudioCaptureManager::new()));
         let audio_levels = Arc::new(Mutex::new((0.0f32, 0.0f32)));
         let rec_active = Arc::new(AtomicBool::new(false));
-
-        let prev_cap_clone = preview_capture.clone();
-        let levels_clone = audio_levels.clone();
-        let rec_active_clone = rec_active.clone();
-        let stop_preview_loop = shutdown_signal.clone();
-
-        tokio::spawn(async move {
-            while !stop_preview_loop.load(Ordering::Relaxed) {
-                if !DORMANT_PREWARM.load(Ordering::Relaxed) && !rec_active_clone.load(Ordering::Relaxed) {
-                    let peaks = if let Ok(cap) = prev_cap_clone.lock() {
-                        cap.get_peaks()
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    if let Ok(mut lk) = levels_clone.lock() {
-                        *lk = peaks;
-                    }
-                }
-                tokio::time::sleep(tokio::time::Duration::from_millis(16)).await;
-            }
-        });
 
         Self {
             rec_stop: Arc::new(AtomicBool::new(false)),
@@ -157,7 +134,6 @@ impl Default for AppState {
             hud_overlay_enabled: Arc::new(AtomicBool::new(initial_cfg.hud_overlay_enabled)),
             base_game_time: Arc::new(Mutex::new(None)),
             active_game_patch: Arc::new(Mutex::new(None)),
-            active_champion: Arc::new(Mutex::new(None)),
             update_progress: Arc::new(Mutex::new(None)),
             shutdown_signal,
             tokio_handle: tokio::runtime::Handle::current(),
@@ -203,9 +179,6 @@ impl AppState {
         if let Ok(mut bt) = self.base_game_time.lock() {
             *bt = None;
         }
-        if let Ok(mut ch) = self.active_champion.lock() {
-            *ch = None;
-        }
         self.log("🔴 Recording Watcher started. Polling League client LiveData (:2999)...");
 
         let stop_sig = self.rec_stop.clone();
@@ -217,7 +190,6 @@ impl AppState {
         let prev_cap_sig = self.preview_capture.clone();
         let base_time_sig = self.base_game_time.clone();
         let patch_sig = self.active_game_patch.clone();
-        let champ_sig = self.active_champion.clone();
 
         if let Ok(cfg) = AppConfig::load() {
             self.tokio_handle.spawn(async move {
@@ -230,12 +202,8 @@ impl AppState {
                     Some(muted_sig),
                     Some(base_time_sig),
                     Some(patch_sig),
-                    Some(champ_sig.clone()),
                 ).await;
                 active_sig.store(false, Ordering::SeqCst);
-                if let Ok(mut ch) = champ_sig.lock() {
-                    *ch = None;
-                }
                 if let Ok(mut st) = rec_status_sig.lock() {
                     *st = ("IDLE".to_string(), "".to_string());
                 }
@@ -263,9 +231,6 @@ impl AppState {
         }
         if let Ok(mut bt) = self.base_game_time.lock() {
             *bt = None;
-        }
-        if let Ok(mut ch) = self.active_champion.lock() {
-            *ch = None;
         }
         let mic_name = AppConfig::load().ok().map(|c| c.mic_device_name).unwrap_or_default();
         let target = if mic_name.is_empty() || mic_name == "default" { None } else { Some(mic_name) };
@@ -348,6 +313,28 @@ impl AppState {
     }
 
     pub fn start_background_preview(&self) {
+        self.discord_voice.clone().spawn_watcher(self.shutdown_signal.clone());
+
+        let prev_cap_clone = self.preview_capture.clone();
+        let levels_clone = self.audio_levels.clone();
+        let rec_active_clone = self.rec_active.clone();
+        let stop_preview_loop = self.shutdown_signal.clone();
+        self.tokio_handle.spawn(async move {
+            while !stop_preview_loop.load(Ordering::Relaxed) {
+                if !DORMANT_PREWARM.load(Ordering::Relaxed) && !rec_active_clone.load(Ordering::Relaxed) {
+                    let peaks = if let Ok(cap) = prev_cap_clone.lock() {
+                        cap.get_peaks()
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    if let Ok(mut lk) = levels_clone.lock() {
+                        *lk = peaks;
+                    }
+                }
+                tokio::time::sleep(tokio::time::Duration::from_millis(16)).await;
+            }
+        });
+
         let mic_name = AppConfig::load()
             .map(|c| c.mic_device_name)
             .unwrap_or_default();
@@ -453,6 +440,40 @@ static RECORDINGS_META_CACHE: OnceLock<Mutex<HashMap<String, (u64, u64, ScrimMet
 
 fn recordings_meta_cache() -> &'static Mutex<HashMap<String, (u64, u64, ScrimMetadata)>> {
     RECORDINGS_META_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct StartupCache {
+    #[serde(default)]
+    pub mics: Vec<String>,
+    #[serde(default)]
+    pub cloud_role: String,
+    #[serde(default)]
+    pub active_patch: String,
+}
+
+fn startup_cache_path() -> std::path::PathBuf {
+    AppConfig::config_path()
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("startup_cache.json")
+}
+
+pub fn load_startup_cache_sync() -> StartupCache {
+    std::fs::read(startup_cache_path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_startup_cache_sync(cache: &StartupCache) {
+    let path = startup_cache_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_vec(cache) {
+        let _ = std::fs::write(&path, json);
+    }
 }
 
 fn is_patch_outdated(rec_patch: &str, current_patch: &str) -> bool {
@@ -702,14 +723,13 @@ pub async fn save_recording_metadata_async(
             let match_date = if metadata.recorded_at.trim().is_empty() { None } else { Some(metadata.recorded_at.trim()) };
             let patch = if metadata.game_patch.trim().is_empty() { None } else { Some(metadata.game_patch.trim()) };
 
-            let match_data = load_local_match_data(&cfg.record_folder, &game_id);
             if let Ok(Some(_)) = client.get_recording(&game_id).await {
                 match client.update_recording_metadata(&game_id, team_tag, notes, match_date).await {
                     Ok(_) => state.log(&format!("☁️ Synced updated metadata for {} to backend (PATCH).", game_id)),
                     Err(e) => state.log(&format!("⚠️ Local metadata saved, but cloud PATCH failed for {}: {}", game_id, e)),
                 }
             } else {
-                match client.upload_recording(&game_id, &path, team_tag, notes, patch, match_date, match_data.as_deref()).await {
+                match client.upload_recording(&game_id, &path, team_tag, notes, patch, match_date).await {
                     Ok(_) => state.log(&format!("⬆ Uploaded {}.mp3 with metadata to remote server.", game_id)),
                     Err(e) => state.log(&format!("⚠️ Local metadata saved, but upload failed for {}: {}", game_id, e)),
                 }
@@ -829,15 +849,6 @@ pub fn stop_playback_sync(state: &AppState) {
     }
 }
 
-pub fn load_local_match_data(record_folder: &std::path::Path, game_id: &str) -> Option<String> {
-    let md_path = record_folder.join("match_data").join(format!("{}.json", game_id.trim()));
-    let meta = std::fs::metadata(&md_path).ok()?;
-    if meta.len() == 0 || meta.len() >= 10 * 1024 * 1024 {
-        return None;
-    }
-    std::fs::read_to_string(&md_path).ok()
-}
-
 pub fn delete_recording_sync(filename: &str, state: &AppState) -> Result<(), String> {
     if let Ok(cfg) = AppConfig::load() {
         let path = cfg.record_folder.join(filename);
@@ -845,16 +856,6 @@ pub fn delete_recording_sync(filename: &str, state: &AppState) -> Result<(), Str
             std::fs::remove_file(&path).map_err(|e| e.to_string())?;
             if let Ok(mut cache) = recordings_meta_cache().lock() {
                 cache.remove(filename);
-            }
-            let gid = std::path::Path::new(filename)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("");
-            if !gid.is_empty() {
-                let md_path = cfg.record_folder.join("match_data").join(format!("{}.json", gid));
-                if md_path.exists() {
-                    let _ = std::fs::remove_file(&md_path);
-                }
             }
             state.log(&format!("🗑 Deleted recording: {}", filename));
         }
@@ -910,7 +911,6 @@ pub struct TelemetryDto {
     pub base_time: String,
     pub game_id: String,
     pub game_patch: String,
-    pub active_champion: String,
     pub replay_file: String,
     pub replay_time: String,
     pub player_time: String,
@@ -986,7 +986,6 @@ pub fn get_telemetry_sync(state: &AppState) -> TelemetryDto {
     let clk = state.match_time.lock().map(|g| g.clone()).unwrap_or(None);
     let base_time_val = state.base_game_time.lock().map(|g| g.clone()).unwrap_or(None).unwrap_or_else(|| "00:00".to_string());
     let patch_val = state.active_game_patch.lock().map(|g| g.clone()).unwrap_or(None).unwrap_or_else(|| "—".to_string());
-    let champ_val = state.active_champion.lock().map(|g| g.clone()).unwrap_or(None).unwrap_or_else(|| "—".to_string());
 
     let (match_state, game_time, base_time, game_id, game_patch) = if rec_active {
         match rec_stat.0.as_str() {
@@ -1122,7 +1121,6 @@ pub fn get_telemetry_sync(state: &AppState) -> TelemetryDto {
         base_time,
         game_id,
         game_patch,
-        active_champion: champ_val,
         replay_file,
         replay_time,
         player_time,
@@ -1408,24 +1406,8 @@ pub async fn cloud_upload_recording_async(game_id: String, state: Arc<AppState>)
         return Ok("Metadata updated on server".to_string());
     }
 
-    let mut match_data = load_local_match_data(&cfg.record_folder, &game_id);
-    if match_data.is_none() {
-        if let Some(creds) = LcuCredentials::find_active() {
-            if let Some(eog_json) = creds.get_eog_stats_block().await {
-                if let Ok(pretty) = serde_json::to_string_pretty(&eog_json) {
-                    if pretty.len() < 10 * 1024 * 1024 {
-                        let md_dir = cfg.record_folder.join("match_data");
-                        let _ = std::fs::create_dir_all(&md_dir);
-                        let _ = std::fs::write(md_dir.join(format!("{}.json", game_id.trim())), &pretty);
-                        match_data = Some(pretty);
-                    }
-                }
-            }
-        }
-    }
-
     state.log(&format!("⬆ Uploading {}.mp3 to remote server...", game_id));
-    let res = client.upload_recording(&game_id, &file_path, team_tag, notes, patch, match_date, match_data.as_deref()).await?;
+    let res = client.upload_recording(&game_id, &file_path, team_tag, notes, patch, match_date).await?;
     let msg = res.get("message").and_then(|m| m.as_str()).unwrap_or("Uploaded successfully");
     state.log(&format!("✓ {}: {}.mp3", msg, game_id));
     Ok(msg.to_string())
@@ -1522,7 +1504,7 @@ pub async fn run_headless_mode() -> Result<(), Box<dyn std::error::Error>> {
     let rep_stop = stop_signal.clone();
 
     let rec_handle = tokio::spawn(async move {
-        recorder.run_watcher_loop(rec_stop, None, None, None, None, None, None, None).await;
+        recorder.run_watcher_loop(rec_stop, None, None, None, None, None, None).await;
     });
     let rep_handle = tokio::spawn(async move {
         replay_sync.run_sync_watcher(rep_stop, None, None, None, None, None).await;
@@ -1732,11 +1714,20 @@ pub fn install_main_window_hook(hwnd: isize) {
             return 0;
         }
         let prev = PREV_MAIN_WND_PROC.load(Ordering::SeqCst);
-        if prev != 0 {
+        let res = if prev != 0 {
             unsafe { CallWindowProcW(prev, hwnd, msg, wparam, lparam) }
         } else {
             0
+        };
+        // gpui-fast-windows 0.1.23 does not always invalidate DWM on input; force WM_PAINT on user input
+        if matches!(msg, 0x0201 | 0x0202 | 0x0205 | 0x020A | 0x0100 | 0x0101 | 0x0102) {
+            #[link(name = "user32")]
+            unsafe extern "system" {
+                fn InvalidateRect(hWnd: isize, lpRect: *const std::ffi::c_void, bErase: i32) -> i32;
+            }
+            unsafe { InvalidateRect(hwnd, std::ptr::null(), 0); }
         }
+        res
     }
 
     MAIN_HWND.store(hwnd, Ordering::SeqCst);
@@ -1748,6 +1739,176 @@ pub fn install_main_window_hook(hwnd: isize) {
         PREV_MAIN_WND_PROC.store(prev, Ordering::SeqCst);
         if DORMANT_PREWARM.load(Ordering::SeqCst) {
             ShowWindow(hwnd, 0); // SW_HIDE
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn invalidate_main_hwnd() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn IsWindowVisible(hWnd: isize) -> i32;
+        fn InvalidateRect(hWnd: isize, lpRect: *const std::ffi::c_void, bErase: i32) -> i32;
+    }
+    let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+    if hwnd != 0 {
+        unsafe {
+            if IsWindowVisible(hwnd) != 0 {
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+static PLACEHOLDER_HWND: AtomicIsize = AtomicIsize::new(0);
+
+#[cfg(windows)]
+pub fn create_startup_placeholder() {
+    #[repr(C)]
+    struct WndClassExW {
+        cb_size: u32,
+        style: u32,
+        lpfn_wnd_proc: isize,
+        cb_cls_extra: i32,
+        cb_wnd_extra: i32,
+        h_instance: isize,
+        h_icon: isize,
+        h_cursor: isize,
+        hbr_background: isize,
+        lpsz_menu_name: *const u16,
+        lpsz_class_name: *const u16,
+        h_icon_sm: isize,
+    }
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn RegisterClassExW(lpwcx: *const WndClassExW) -> u16;
+        fn CreateWindowExW(
+            dwExStyle: u32,
+            lpClassName: *const u16,
+            lpWindowName: *const u16,
+            dwStyle: u32,
+            X: i32,
+            Y: i32,
+            nWidth: i32,
+            nHeight: i32,
+            hWndParent: isize,
+            hMenu: isize,
+            hInstance: isize,
+            lpParam: *const std::ffi::c_void,
+        ) -> isize;
+        fn DefWindowProcW(hWnd: isize, msg: u32, wParam: usize, lParam: isize) -> isize;
+        fn ShowWindow(hWnd: isize, nCmdShow: i32) -> i32;
+        fn UpdateWindow(hWnd: isize) -> i32;
+        fn SystemParametersInfoW(uiAction: u32, uiParam: u32, pvParam: *mut Rect, fWinIni: u32) -> i32;
+        fn AdjustWindowRectEx(lpRect: *mut Rect, dwStyle: u32, bMenu: i32, dwExStyle: u32) -> i32;
+        fn LoadCursorW(hInstance: isize, lpCursorName: isize) -> isize;
+        fn LoadIconW(hInstance: isize, lpIconName: isize) -> isize;
+    }
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dwAttribute: u32,
+            pvAttribute: *const u32,
+            cbAttribute: u32,
+        ) -> i32;
+    }
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateSolidBrush(color: u32) -> isize;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(lpModuleName: *const u16) -> isize;
+    }
+
+    const WS_OVERLAPPEDWINDOW: u32 = 0x00CF0000;
+    const WS_MAXIMIZEBOX: u32 = 0x00010000;
+    const WS_THICKFRAME: u32 = 0x00040000;
+    const SPI_GETWORKAREA: u32 = 48;
+    const IDC_ARROW: isize = 32512;
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_CAPTION_COLOR: u32 = 35;
+
+    let class_name: Vec<u16> = "LvrStartupPlaceholder\0".encode_utf16().collect();
+    let title: Vec<u16> = "League Voice Recorder & Replay Synchronizer\0".encode_utf16().collect();
+
+    unsafe {
+        let h_inst = GetModuleHandleW(std::ptr::null());
+        let brush = CreateSolidBrush(0x001B100A); // #0A101B in BGR COLORREF
+        let wc = WndClassExW {
+            cb_size: std::mem::size_of::<WndClassExW>() as u32,
+            style: 0,
+            lpfn_wnd_proc: DefWindowProcW as *const () as isize,
+            cb_cls_extra: 0,
+            cb_wnd_extra: 0,
+            h_instance: h_inst,
+            h_icon: LoadIconW(h_inst, 1),
+            h_cursor: LoadCursorW(0, IDC_ARROW),
+            hbr_background: brush,
+            lpsz_menu_name: std::ptr::null(),
+            lpsz_class_name: class_name.as_ptr(),
+            h_icon_sm: LoadIconW(h_inst, 1),
+        };
+        RegisterClassExW(&wc);
+
+        let style = WS_OVERLAPPEDWINDOW & !WS_MAXIMIZEBOX & !WS_THICKFRAME;
+        let mut rc = Rect { left: 0, top: 0, right: 1100, bottom: 860 };
+        AdjustWindowRectEx(&mut rc, style, 0, 0);
+        let w = rc.right - rc.left;
+        let h = rc.bottom - rc.top;
+        let mut wa = Rect { left: 0, top: 0, right: 1920, bottom: 1040 };
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut wa, 0);
+        let x = wa.left + (((wa.right - wa.left) - w) / 2).max(0);
+        let y = wa.top + (((wa.bottom - wa.top) - h) / 2).max(0);
+
+        let hwnd = CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            title.as_ptr(),
+            style,
+            x,
+            y,
+            w,
+            h,
+            0,
+            0,
+            h_inst,
+            std::ptr::null(),
+        );
+        if hwnd != 0 {
+            let dark: u32 = 1;
+            let bg_bgr: u32 = 0x001B100A; // #0A101B
+            let border_bgr: u32 = 0x003B291E; // #1E293B
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, 4);
+            DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &bg_bgr, 4);
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border_bgr, 4);
+            PLACEHOLDER_HWND.store(hwnd, Ordering::SeqCst);
+            ShowWindow(hwnd, 5); // SW_SHOW
+            UpdateWindow(hwnd);
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn destroy_startup_placeholder() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn DestroyWindow(hWnd: isize) -> i32;
+    }
+    let hwnd = PLACEHOLDER_HWND.swap(0, Ordering::SeqCst);
+    if hwnd != 0 {
+        unsafe {
+            DestroyWindow(hwnd);
         }
     }
 }

@@ -154,12 +154,12 @@ fn cubic_bezier_ease_out(x: f32) -> f32 {
 
 fn lvr_stream_in(elapsed_ms: f32, delay_ms: f32, duration_ms: f32) -> (f32, f32) {
     if elapsed_ms <= delay_ms {
-        (0.0, 10.0)
+        (0.02, 10.0)
     } else if elapsed_ms >= delay_ms + duration_ms {
         (1.0, 0.0)
     } else {
         let eased = cubic_bezier_ease_out((elapsed_ms - delay_ms) / duration_ms);
-        (eased, 10.0 * (1.0 - eased))
+        (eased.max(0.02), 10.0 * (1.0 - eased))
     }
 }
 
@@ -279,13 +279,32 @@ impl MainWindowView {
             )
         });
 
-        // Defer CPAL mic enumeration to background so UI window opens instantaneously
+        // Hydrate mic list, cloud role, and patch instantaneously from startup_cache.json (background task refreshes live)
+        let startup_cache = app_backend::load_startup_cache_sync();
         let mut mic_devices = vec!["Default Microphone".to_string()];
-        if !cfg.mic_device_name.is_empty() && cfg.mic_device_name != "default" {
+        for m in &startup_cache.mics {
+            if !m.is_empty() && !mic_devices.contains(m) {
+                mic_devices.push(m.clone());
+            }
+        }
+        if !cfg.mic_device_name.is_empty()
+            && cfg.mic_device_name != "default"
+            && !mic_devices.contains(&cfg.mic_device_name)
+        {
             mic_devices.push(cfg.mic_device_name.clone());
         }
         let mic_labels: Vec<SharedString> = mic_devices.iter().map(|m| SharedString::from(m.clone())).collect();
-        let mic_idx = if mic_devices.len() > 1 { 1 } else { 0 };
+        let mic_idx = if cfg.mic_device_name == "default" || cfg.mic_device_name.is_empty() {
+            0
+        } else {
+            mic_devices.iter().position(|m| m == &cfg.mic_device_name).unwrap_or(0)
+        };
+        let cached_role = if startup_cache.cloud_role.is_empty() {
+            "unknown".to_string()
+        } else {
+            startup_cache.cloud_role.clone()
+        };
+        let cached_patch = startup_cache.active_patch.clone();
         let mic_select = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(mic_labels),
@@ -427,9 +446,9 @@ impl MainWindowView {
             },
             recordings: Vec::new(),
             remote_cache: Vec::new(),
-            cloud_role: "unknown".to_string(),
+            cloud_role: cached_role,
             cloud_test_status: String::new(),
-            active_patch: String::new(),
+            active_patch: cached_patch,
             is_syncing_remote: false,
             is_downloading_all: false,
             uploading_ids: std::collections::HashSet::new(),
@@ -505,29 +524,38 @@ impl MainWindowView {
 
             let _ = this.update_in(cx, |view, window, cx| {
                 let mut all_mics = vec!["Default Microphone".to_string()];
-                all_mics.extend(mics);
-                view.mic_devices = all_mics;
-                let labels: Vec<SharedString> = view.mic_devices.iter().map(|m| SharedString::from(m.clone())).collect();
-                let idx = if view.cfg.mic_device_name == "default" || view.cfg.mic_device_name.is_empty() {
-                    0
-                } else {
-                    view.mic_devices.iter().position(|m| m == &view.cfg.mic_device_name).unwrap_or(0)
-                };
-                view.mic_select.update(cx, |s, cx| {
-                    s.set_items(SearchableVec::new(labels), window, cx);
-                    s.set_selected_index(Some(IndexPath::default().row(idx)), window, cx);
-                });
+                all_mics.extend(mics.iter().cloned());
+                if all_mics != view.mic_devices {
+                    view.mic_devices = all_mics;
+                    let labels: Vec<SharedString> = view.mic_devices.iter().map(|m| SharedString::from(m.clone())).collect();
+                    let idx = if view.cfg.mic_device_name == "default" || view.cfg.mic_device_name.is_empty() {
+                        0
+                    } else {
+                        view.mic_devices.iter().position(|m| m == &view.cfg.mic_device_name).unwrap_or(0)
+                    };
+                    view.mic_select.update(cx, |s, cx| {
+                        s.set_items(SearchableVec::new(labels), window, cx);
+                        s.set_selected_index(Some(IndexPath::default().row(idx)), window, cx);
+                    });
+                }
                 if !patch.is_empty() {
                     view.active_patch = patch.clone();
                     if let Ok(mut lk) = state_startup.active_game_patch.lock() {
-                        *lk = Some(patch);
+                        *lk = Some(patch.clone());
                     }
                 }
                 view.health = health;
-                view.cloud_role = role;
+                view.cloud_role = role.clone();
                 view.remote_cache = cached_remote;
                 view.recordings = app_backend::merge_recordings(local_recs, &view.remote_cache, &view.active_patch);
                 cx.notify();
+
+                let new_cache = app_backend::StartupCache {
+                    mics,
+                    cloud_role: role,
+                    active_patch: if patch.is_empty() { view.active_patch.clone() } else { patch },
+                };
+                app_backend::save_startup_cache_sync(&new_cache);
             });
 
             cx.background_executor().timer(Duration::from_secs(5)).await;
@@ -708,6 +736,8 @@ impl MainWindowView {
 
                     if changed {
                         cx.notify();
+                        #[cfg(windows)]
+                        app_backend::invalidate_main_hwnd();
                     }
                 });
                 if ok.is_err() {
@@ -727,6 +757,8 @@ impl MainWindowView {
                 if this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
+                #[cfg(windows)]
+                app_backend::invalidate_main_hwnd();
             }
         })
         .detach();
@@ -1591,8 +1623,7 @@ impl MainWindowView {
                                         .child(dbg_row("Game Time:", dbg.game_time.clone(), t.teal_accent))
                                         .child(dbg_row("Base Time:", dbg.base_time.clone(), t.text_main))
                                         .child(dbg_row("Match Game ID:", dbg.game_id.clone(), t.text_main))
-                                        .child(dbg_row("Game Patch:", dbg.game_patch.clone(), t.text_main))
-                                        .child(dbg_row("Playing Champion:", dbg.active_champion.clone(), t.amber_text)),
+                                        .child(dbg_row("Game Patch:", dbg.game_patch.clone(), t.text_main)),
                                 )
                                 .child(
                                     div()

@@ -29,8 +29,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|arg| arg == "--prewarm") {
+    let is_prewarm = args.iter().any(|arg| arg == "--prewarm");
+    let is_headless = args.iter().any(|arg| arg == "--headless" || arg == "--cli");
+    if is_prewarm {
         DORMANT_PREWARM.store(true, Ordering::SeqCst);
+    }
+
+    #[cfg(windows)]
+    if !is_prewarm && !is_headless {
+        app_backend::create_startup_placeholder();
     }
 
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -60,7 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state
     });
 
-    if args.iter().any(|arg| arg == "--headless" || arg == "--cli") {
+    if is_headless {
         return rt.block_on(app_backend::run_headless_mode());
     }
 
@@ -68,7 +75,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app_tokio = tokio_handle.clone();
     let _rt_guard = rt.enter();
 
-    gpui_kit::application().run(move |cx| {
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
         gpui_kit::init(cx);
 
         let bounds = Bounds::centered(None, size(px(1100.0), px(860.0)), cx);
@@ -194,36 +203,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
 
-        // System Tray setup (after UI window is created)
-        let open_item = MenuItem::with_id("open", league_voice_recorder::i18n::t("tray.open"), true, None);
-        let status_item = MenuItem::with_id("status", league_voice_recorder::i18n::t("tray.status_idle"), false, None);
-        let exit_item = MenuItem::with_id("exit", league_voice_recorder::i18n::t("tray.exit"), true, None);
-        let tray_menu = Menu::with_items(&[&open_item, &status_item, &exit_item]).ok();
-
-        let mut tray_builder = TrayIconBuilder::new()
-            .with_tooltip(league_voice_recorder::i18n::t("tray.tooltip_idle"))
-            .with_menu_on_left_click(false);
-        if let Some(menu) = tray_menu {
-            tray_builder = tray_builder.with_menu(Box::new(menu));
-        }
-        if let Some(icon) = app_backend::load_tray_icon() {
-            tray_builder = tray_builder.with_icon(icon);
-        }
-        let tray_icon = tray_builder.build().ok();
-
-        // Coordinator task: Tray events, Tray Toast, and On-Demand HUD Overlay
+        // Coordinator task: Tray setup (deferred until window opens), Tray events, Tray Toast, and On-Demand HUD Overlay
         let coord_state = app_state.clone();
         let mut overlay_handle: Option<AnyWindowHandle> = None;
         let mut last_tooltip = String::from("League Voice Recorder: Idle");
-        let _keep_tray = tray_icon;
-        let _keep_status_item = status_item;
 
         cx.spawn(async move |cx| {
             let Ok((main_handle, _)) = main_window_task.await else {
+                #[cfg(windows)]
+                app_backend::destroy_startup_placeholder();
                 coord_state.shutdown_signal.store(true, Ordering::SeqCst);
                 let _ = cx.update(|cx| cx.quit());
                 return;
             };
+            #[cfg(windows)]
+            {
+                cx.background_executor().timer(Duration::from_millis(120)).await;
+                app_backend::destroy_startup_placeholder();
+            }
+
+            let open_item = MenuItem::with_id("open", league_voice_recorder::i18n::t("tray.open"), true, None);
+            let status_item = MenuItem::with_id("status", league_voice_recorder::i18n::t("tray.status_idle"), false, None);
+            let exit_item = MenuItem::with_id("exit", league_voice_recorder::i18n::t("tray.exit"), true, None);
+            let tray_menu = Menu::with_items(&[&open_item, &status_item, &exit_item]).ok();
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .with_tooltip(league_voice_recorder::i18n::t("tray.tooltip_idle"))
+                .with_menu_on_left_click(false);
+            if let Some(menu) = tray_menu {
+                tray_builder = tray_builder.with_menu(Box::new(menu));
+            }
+            if let Some(icon) = app_backend::load_tray_icon() {
+                tray_builder = tray_builder.with_icon(icon);
+            }
+            let _keep_tray = tray_builder.build().ok();
+            let _keep_status_item = status_item;
+
             loop {
             cx.background_executor().timer(Duration::from_millis(30)).await;
 
