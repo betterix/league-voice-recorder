@@ -64,7 +64,6 @@ impl LeagueRecorder {
         discord_muted: Option<Arc<AtomicBool>>,
         base_time_sink: Option<Arc<Mutex<Option<String>>>>,
         patch_sink: Option<Arc<Mutex<Option<String>>>>,
-        champion_sink: Option<Arc<Mutex<Option<String>>>>,
     ) {
         info!("Starting LeagueRecorder watcher loop...");
 
@@ -100,18 +99,9 @@ impl LeagueRecorder {
             }
         };
 
-        let update_champion = |c: Option<String>| {
-            if let Some(ref sink) = champion_sink {
-                if let Ok(mut lk) = sink.lock() {
-                    *lk = c;
-                }
-            }
-        };
-
         update_status("WATCHING", "Waiting for match...");
         update_clock(None);
         update_base_time(None);
-        update_champion(None);
 
         let mut first_game_time: f64 = 0.0;
         let mut last_game_time: f64 = 0.0;
@@ -119,8 +109,6 @@ impl LeagueRecorder {
         let mut pause_tick_count: usize = 0;
         let mut consecutive_misses: usize = 0;
         let mut real_game_id: Option<String> = None;
-        let mut active_champion: Option<String> = None;
-        let mut last_champ_poll = Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now);
         let mut active_patch = LcuCredentials::fetch_current_patch().await;
         if !active_patch.is_empty() {
             update_patch(Some(active_patch.clone()));
@@ -184,7 +172,6 @@ impl LeagueRecorder {
                         self.is_paused.store(false, Ordering::SeqCst);
                         update_status("IDLE", "");
                         update_clock(None);
-                        update_champion(None);
                         let (loop_path, mic_path, _) = audio_capture.stop_and_take_files();
                         let _ = std::fs::remove_file(loop_path);
                         let _ = std::fs::remove_file(mic_path);
@@ -223,14 +210,6 @@ impl LeagueRecorder {
                             }
                             self.is_recording.store(true, Ordering::SeqCst);
                             info!("🎙️ Match clock active (game_time = {:.3}).", game_time);
-
-                            if active_champion.is_none() {
-                                if let Some(champ) = self.live_client.fetch_active_champion().await {
-                                    info!("⚔️ Active champion detected: {}", champ);
-                                    update_champion(Some(champ.clone()));
-                                    active_champion = Some(champ);
-                                }
-                            }
 
                             let mins = (game_time / 60.0).floor() as u32;
                             let secs = (game_time % 60.0).floor() as u32;
@@ -284,16 +263,6 @@ impl LeagueRecorder {
                         } else {
                             format!("Live Match ({})", time_str)
                         };
-
-                        // Retry champion lookup once every 3s if still unknown
-                        if active_champion.is_none() && last_champ_poll.elapsed() >= Duration::from_secs(3) {
-                            last_champ_poll = Instant::now();
-                            if let Some(champ) = self.live_client.fetch_active_champion().await {
-                                info!("⚔️ Active champion detected: {}", champ);
-                                update_champion(Some(champ.clone()));
-                                active_champion = Some(champ);
-                            }
-                        }
 
                         // Pause detection state machine
                         if (game_time - last_game_time).abs() < 0.001 && game_time > 0.0 {
@@ -432,39 +401,10 @@ impl LeagueRecorder {
         }
 
         if let Some(label) = saved_label {
-            // Capture LCU End-of-Game JSON (`match_data/{game_id}.json`)
-            if in_match {
-                let max_attempts = if stop_signal.load(Ordering::Relaxed) { 1 } else { 16 };
-                if let Some(creds) = LcuCredentials::find_active() {
-                    if let Some(eog_json) = creds.fetch_eog_stats_with_retry(max_attempts).await {
-                        let match_data_dir = self.config.record_folder.join("match_data");
-                        let _ = std::fs::create_dir_all(&match_data_dir);
-                        let match_data_path = match_data_dir.join(format!("{}.json", resolved_base_id));
-                        match serde_json::to_vec_pretty(&eog_json) {
-                            Ok(bytes) if bytes.len() < 10 * 1024 * 1024 => {
-                                if let Err(e) = std::fs::write(&match_data_path, &bytes) {
-                                    warn!("Failed to write match_data JSON {:?}: {}", match_data_path, e);
-                                } else {
-                                    info!("📊 Saved End-of-Game match_data -> {:?}", match_data_path);
-                                }
-                            }
-                            Ok(bytes) => {
-                                warn!("End-of-Game match_data exceeded 10 MB ({} bytes), skipping local save.", bytes.len());
-                            }
-                            Err(e) => {
-                                warn!("Failed to serialize End-of-Game match_data: {}", e);
-                            }
-                        }
-                    } else {
-                        warn!("LCU End-of-Game stats block unavailable for game {}; continuing without match_data.", resolved_base_id);
-                    }
-                }
-            }
             update_status("SAVED", &label);
         } else {
             update_status("IDLE", "");
         }
-        update_champion(None);
 
         info!("LeagueRecorder watcher loop stopped.");
     }
@@ -492,7 +432,7 @@ mod tests {
         let stop_clone = stop_sig.clone();
         let status_clone = status_sink.clone();
         let handle = tokio::spawn(async move {
-            recorder.run_watcher_loop(stop_clone, None, Some(status_clone), None, None, None, None, None).await;
+            recorder.run_watcher_loop(stop_clone, None, Some(status_clone), None, None, None, None).await;
         });
 
         // Let watcher start and verify it enters WATCHING state without starting recording

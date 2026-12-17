@@ -1,10 +1,21 @@
 pub mod secret;
 
 use std::path::PathBuf;
+use std::sync::{OnceLock, RwLock};
 use serde::{Deserialize, Serialize};
 use directories::UserDirs;
 
 pub use secret::{decrypt_secret, encrypt_secret};
+
+static CONFIG_CACHE: OnceLock<RwLock<Option<AppConfig>>> = OnceLock::new();
+
+fn config_cache() -> &'static RwLock<Option<AppConfig>> {
+    CONFIG_CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn has_config_override() -> bool {
+    std::env::var("LVR_CONFIG_PATH").map(|v| !v.is_empty()).unwrap_or(false)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -127,8 +138,17 @@ impl AppConfig {
     }
 
     pub fn load() -> Result<Self, Box<dyn std::error::Error>> {
+        let use_cache = !has_config_override();
+        if use_cache {
+            if let Ok(guard) = config_cache().read() {
+                if let Some(ref cached) = *guard {
+                    return Ok(cached.clone());
+                }
+            }
+        }
+
         let path = Self::config_path();
-        if path.exists() {
+        let config = if path.exists() {
             let content = std::fs::read_to_string(&path)?;
             let mut config: Self = serde_json::from_str(&content)?;
             if !config.remote_api_key_encrypted.is_empty() {
@@ -142,12 +162,19 @@ impl AppConfig {
             if !config.record_folder.exists() {
                 let _ = std::fs::create_dir_all(&config.record_folder);
             }
-            Ok(config)
+            config
         } else {
             let default = Self::default();
             default.save()?;
-            Ok(default)
+            default
+        };
+
+        if use_cache {
+            if let Ok(mut guard) = config_cache().write() {
+                *guard = Some(config.clone());
+            }
         }
+        Ok(config)
     }
 
     pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
@@ -192,6 +219,11 @@ impl AppConfig {
 
         let json = serde_json::to_string_pretty(&to_save)?;
         std::fs::write(&path, json)?;
+        if !has_config_override() {
+            if let Ok(mut guard) = config_cache().write() {
+                *guard = None;
+            }
+        }
         Ok(())
     }
 }

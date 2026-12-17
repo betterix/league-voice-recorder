@@ -292,7 +292,6 @@ impl CloudSyncClient {
         notes: Option<&str>,
         game_patch: Option<&str>,
         match_date: Option<&str>,
-        match_data: Option<&str>,
     ) -> Result<Value, String> {
         if !self.is_configured() {
             return Err("Cloud sync is not configured with server URL and API key".to_string());
@@ -345,15 +344,6 @@ impl CloudSyncClient {
         if let Some(dt) = match_date {
             if !dt.is_empty() {
                 form = form.text("match_date", dt.to_string());
-            }
-        }
-        if let Some(md) = match_data {
-            if !md.trim().is_empty() && md.len() < 10 * 1024 * 1024 {
-                let md_part = reqwest::multipart::Part::bytes(md.as_bytes().to_vec())
-                    .file_name("match_data.json")
-                    .mime_str("application/json")
-                    .unwrap_or_else(|_| reqwest::multipart::Part::bytes(md.as_bytes().to_vec()));
-                form = form.part("match_data", md_part);
             }
         }
 
