@@ -230,9 +230,9 @@ impl MfSinkWriter {
             (in_width, in_height)
         };
         let quality_val: u32 = match bitrate_mbps {
-            0..=4 => 42,
-            5..=6 => 48,
-            _ => 55,
+            0..=4 => 33,
+            5..=6 => 42,
+            _ => 50,
         };
         let base_bitrate = (bitrate_mbps.clamp(2, 16) * 300_000).max(1_000_000);
         let avg_bitrate_bps = match codec {
@@ -240,7 +240,7 @@ impl MfSinkWriter {
             PovCodec::Hevc => (base_bitrate * 75 / 100).max(850_000),
             PovCodec::H264 => base_bitrate,
         };
-        let gop_size = (fps * 4) as u32; // 4-second GOP (YouTube/Twitch VOD style)
+        let gop_size = (fps * 6) as u32; // 6-second GOP for smaller calm scenes
 
         unsafe {
             if let Ok(mt) = d3d_device.cast::<ID3D11Multithread>() {
@@ -297,24 +297,24 @@ impl MfSinkWriter {
                         eAVEncCommonRateControlMode_Quality.0 as u32,
                     );
                     let _ = ep.SetUINT32(&CODECAPI_AVEncCommonQuality, quality_val);
-                    let _ = ep.SetUINT32(&CODECAPI_AVEncCommonQualityVsSpeed, 75);
+                    let _ = ep.SetUINT32(&CODECAPI_AVEncCommonQualityVsSpeed, 95);
                     if codec == PovCodec::H264 {
                         let _ = ep.SetUINT32(&CODECAPI_AVEncH264CABACEnable, 1);
                     }
-                    let _ = ep.SetUINT32(&CODECAPI_AVEncMPVDefaultBPictureCount, 2);
+                    let _ = ep.SetUINT32(&CODECAPI_AVEncMPVDefaultBPictureCount, 3);
                     let _ = ep.SetUINT32(&CODECAPI_AVEncMPVGOPSize, gop_size);
                 }
             }
             writer.SetInputMediaType(video_stream, &video_in, enc_params.as_ref())?;
 
-            // Stream 1: AAC audio output (48kHz stereo 96 kbps — optimal for voice)
+            // Stream 1: AAC audio output (48kHz stereo 64 kbps — optimal for voice)
             let audio_out: IMFMediaType = MFCreateMediaType()?;
             audio_out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
             audio_out.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
             audio_out.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
             audio_out.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 48_000)?;
             audio_out.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
-            audio_out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 12_000)?;
+            audio_out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 8_000)?;
             let audio_stream = writer.AddStream(&audio_out)?;
 
             // Stream 1 input: 16-bit 48kHz stereo PCM
@@ -1151,6 +1151,11 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_pov_codec_comparison() {
+        use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
+        use windows::Win32::Graphics::Direct3D11::{
+            D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+        };
+
         ensure_mf_started();
         let temp_dir = std::env::temp_dir().join("lvr_pov_bench");
         let _ = std::fs::create_dir_all(&temp_dir);
@@ -1159,19 +1164,104 @@ mod tests {
         let has_hevc = unsafe { has_hardware_encoder(&MFVideoFormat_HEVC) };
         println!("Hardware encoders detected -> AV1: {}, HEVC: {}", has_av1, has_hevc);
 
-        let run_case = |label: &str, bitrate_mbps: u32, fps: u32| -> u64 {
-            let pause_flag = Arc::new(AtomicBool::new(false));
+        let mut d3d_device: Option<ID3D11Device> = None;
+        let mut d3d_context: Option<ID3D11DeviceContext> = None;
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                windows::Win32::Foundation::HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                Some(&[D3D_FEATURE_LEVEL_11_0]),
+                D3D11_SDK_VERSION,
+                Some(&mut d3d_device),
+                None,
+                Some(&mut d3d_context),
+            )
+            .expect("D3D11CreateDevice");
+        }
+        let d3d_device = d3d_device.unwrap();
+        let d3d_context = d3d_context.unwrap();
+
+        let w = 1920u32;
+        let h = 1080u32;
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let mut src_tex: Option<ID3D11Texture2D> = None;
+        unsafe {
+            d3d_device.CreateTexture2D(&desc, None, Some(&mut src_tex)).expect("CreateTexture2D");
+        }
+        let src_tex = src_tex.unwrap();
+
+        // Precompute static textured Summoner's Rift-like 1080p frame + HUD/minimap
+        let mut base_frame = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = ((y * w + x) * 4) as usize;
+                let is_hud = (y >= 940 && x >= 560 && x <= 1360) || (y >= 800 && x >= 1640);
+                if is_hud {
+                    base_frame[idx] = 40;
+                    base_frame[idx + 1] = 32;
+                    base_frame[idx + 2] = 20;
+                    base_frame[idx + 3] = 255;
+                } else {
+                    let tex = (((x / 4) ^ (y / 4)) & 0x1F) as u8;
+                    base_frame[idx] = 24 + tex / 2;
+                    base_frame[idx + 1] = 46 + tex;
+                    base_frame[idx + 2] = 26 + tex / 3;
+                    base_frame[idx + 3] = 255;
+                }
+            }
+        }
+        let mut frame_buf = base_frame.clone();
+        let silent_audio_1s = vec![0u8; 48_000 * 4]; // 1s 48kHz stereo 16-bit
+
+        let mut run_case = |label: &str, bitrate_mbps: u32, fps: u32| -> u64 {
             let out_path = temp_dir.join(format!("{}.mp4", label.replace(' ', "_")));
             let _ = std::fs::remove_file(&out_path);
-            eprintln!("[bench] starting {}", label);
-            let handle = ScreenRecorderHandle::start(&temp_dir, pause_flag, bitrate_mbps, fps, None, None)
-                .expect("start ScreenRecorderHandle");
-            eprintln!("[bench] sleeping 6s for {}", label);
-            std::thread::sleep(Duration::from_secs(6));
-            eprintln!("[bench] finishing {}", label);
-            let saved = handle.finish_and_save(&out_path).expect("finish_and_save");
-            eprintln!("[bench] finished {} -> saved={}", label, saved);
-            assert!(saved, "Expected {} to save valid MP4", label);
+            let mut sw = unsafe {
+                MfSinkWriter::create(&out_path, w, h, bitrate_mbps, fps, 0, d3d_device.clone(), d3d_context.clone())
+                    .expect("MfSinkWriter::create")
+            };
+            let secs = 6u32;
+            let total_frames = secs * fps;
+            let frame_step_hns = 10_000_000i64 / fps as i64;
+            for f in 0..total_frames {
+                // Restore moving region & draw active camera-pan / teamfight sprites
+                frame_buf.copy_from_slice(&base_frame);
+                let t = (f * 60 / fps) as u32; // normalized to 60Hz motion speed
+                for k in 0..6u32 {
+                    let bx = (200 + (t * (5 + k) + k * 230)) % (w - 300);
+                    let by = (120 + (t * (3 + k) + k * 140)) % (h - 320);
+                    for dy in 0..72u32 {
+                        for dx in 0..72u32 {
+                            let idx = (((by + dy) * w + (bx + dx)) * 4) as usize;
+                            frame_buf[idx] = (60 + k * 30) as u8;
+                            frame_buf[idx + 1] = (180 - k * 20) as u8;
+                            frame_buf[idx + 2] = (220 - k * 15) as u8;
+                        }
+                    }
+                }
+                unsafe {
+                    d3d_context.UpdateSubresource(&src_tex, 0, None, frame_buf.as_ptr() as _, w * 4, 0);
+                    sw.write_video_frame_gpu(&src_tex, (f as i64) * frame_step_hns, 0)
+                        .expect("write_video_frame_gpu");
+                    if f % fps == 0 {
+                        sw.write_audio_chunk(&silent_audio_1s).expect("write_audio_chunk");
+                    }
+                }
+            }
+            unsafe { sw.finalize_and_shutdown().expect("finalize") };
             let bytes = std::fs::metadata(&out_path).unwrap().len();
             let _ = std::fs::remove_file(&out_path);
             bytes
@@ -1195,7 +1285,7 @@ mod tests {
             );
         };
 
-        println!("\n=== Real GPU POV Storage Benchmark (6s Live Capture Each) ===");
+        println!("\n=== Deterministic Active 1080p GPU POV Benchmark (6s Identical Motion) ===");
         report("8 Mbps 60 FPS", old_high_bytes);
         report("6 Mbps 30 FPS", mid_bytes);
         report("4 Mbps 30 FPS (Rec)", new_rec_bytes);
