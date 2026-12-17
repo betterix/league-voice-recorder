@@ -17,6 +17,10 @@
   <img src="https://img.shields.io/badge/i18n-English%20%7C%20Magyar-success" alt="i18n" />
 </p>
 
+<p align="center">
+  <img src="assets/showcase.png" width="880" alt="League Voice Recorder Desktop UI" />
+</p>
+
 ---
 
 ## ⚡ Overview
@@ -27,7 +31,6 @@
 2. **▶ Frame-Accurate Replay Synchronization**: When opening any `.rofl` replay file in the League client, it detects the process, loads `<GameID>.mp3`, and locks playback to the League replay clock. Scrubbing, pausing, rewinding, or changing speed (0.5x – 4x) keeps voice comms perfectly synchronized in real time.
 3. **🪟 In-Game Floating HUD Overlay**: A transparent, click-through (`WS_EX_TRANSPARENT`) Hextech HUD overlay displaying live audio waveforms, match clock, and interactive volume controls directly inside the League client window.
 4. **☁️ Team Cloud Synchronization & EOG Match Data**: Seamlessly uploads and downloads scrim `.mp3` recordings (with automatic LCU End-of-Game `match_data/{game_id}.json` attachment) to the self-hosted [league-voice-recorder-backend](https://github.com/betterix/league-voice-recorder-backend) with Windows DPAPI encryption and role-based permissions.
-5. **🎥 Zero-Copy GPU POV Screen Recording**: Select **Voice Only**, **Screen Only**, or **Both** to capture 1080p Quality-Based VBR H.264 `.mp4` POVs (`pov_record/{game_id}_{champion}.mp4`) via Windows Graphics Capture + Media Foundation (`IMFSinkWriter` D3D11) with QPC-locked Discord + Mic AAC audio. Players can upload matching POVs from the **🎬 POV Recordings** tab even with a `pull` key.
 
 ---
 
@@ -36,7 +39,7 @@
 Detailed architectural and operational documentation is available in the [`docs/`](docs/) directory:
 
 - [**System Architecture**](docs/architecture.md) — High-level overview, zero-RAM streaming pipeline, and tech stack.
-- [**Scrim Recording Engine**](docs/recording.md) — Zero-latency match start, sample-accurate alignment, pause lag truncation, GPU POV capture, and EOG `match_data`.
+- [**Scrim Recording Engine**](docs/recording.md) — Zero-latency match start, sample-accurate alignment, pause lag truncation, and EOG `match_data`.
 - [**Replay Synchronization Engine**](docs/replay_sync.md) — Replay process detection, Game ID extraction, and Rodio audio playback sync.
 - [**In-Game Floating HUD Overlay**](docs/overlay.md) — Dual HUD modes, GradeX harmonics, native dragging, and click-through mechanics.
 - [**Remote Scrim Cloud Sync**](docs/cloud_sync.md) — Rust/Axum backend integration, DPAPI key encryption, and RBAC permissions.
@@ -49,7 +52,7 @@ Detailed architectural and operational documentation is available in the [`docs/
 ## 🚀 Quick Start
 
 ### Standalone Executable & Installer
-1. Download the latest `LeagueVoiceRecorder.exe` or `LeagueVoiceRecorder_0.7.4_x64-setup.exe` from [Releases](https://github.com/betterix/league-voice-recorder/releases).
+1. Download the latest `LeagueVoiceRecorder.exe` or `LeagueVoiceRecorder_0.7.5_x64-setup.exe` from [Releases](https://github.com/betterix/league-voice-recorder/releases).
 2. Launch the application or install via setup wizard. Both the **Recording Watcher** and **Replay Auto-Sync** start automatically in hands-free mode.
 3. Minimize to system tray; the app will monitor matches quietly in the background.
 

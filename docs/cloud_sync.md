@@ -41,8 +41,7 @@ The client communicates with the backend via RESTful endpoints authenticated thr
 | `GET` | `/api/v1/recordings` | Lists all team scrim recordings indexed on the server. | All (`admin`, `upload`, `pull`) |
 | `GET` | `/api/v1/recordings/{id}/download` | Streams chunked MP3 audio for the given Game ID. | All (`admin`, `upload`, `pull`) |
 | `POST` | `/api/v1/recordings/{id}` | Uploads a local MP3 recording with optional patch metadata and `match_data` EOG JSON. | `admin`, `upload` |
-| `POST` | `/api/v1/recordings/{id}/pov` | Streams a player's POV `.mp4` (`file`, `champion`, `game_id`, `X-Checksum-SHA256`) when `{id}` MP3 exists on the server. | `admin`, `upload`, `pull` |
-| `DELETE` | `/api/v1/recordings/{id}` | Deletes a recording (and associated server POVs/metadata) from the team repository. | `admin` |
+| `DELETE` | `/api/v1/recordings/{id}` | Deletes a recording (and associated metadata) from the team repository. | `admin` |
 
 ---
 

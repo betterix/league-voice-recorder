@@ -43,10 +43,9 @@ league-voice-recorder/
 │   │   ├── mod.rs           # config.json load/save & path resolver
 │   │   └── secret.rs        # Windows CryptProtectData / CryptUnprotectData encryption
 │   │
-│   ├── record/              # Live Scrim Recording & GPU POV Capture
+│   ├── record/              # Live Scrim Recording Engine
 │   │   ├── mod.rs           # Module exports & recording state structures
-│   │   ├── engine.rs        # Zero-latency trigger, auto-stop, mode routing, and EOG match_data
-│   │   └── screen.rs        # Zero-copy D3D11 WGC + Media Foundation IMFSinkWriter POV MP4 capture
+│   │   └── engine.rs        # Zero-latency trigger, auto-stop, and EOG match_data
 │   │
 │   ├── replay/              # Frame-Accurate Replay Synchronization
 │   │   ├── mod.rs           # Module exports & replay state structures
@@ -58,7 +57,7 @@ league-voice-recorder/
 │   │
 │   ├── lcu/                 # League Client Update & Live API
 │   │   ├── mod.rs           # Module exports
-│   │   ├── live_api.rs      # Targeted LiveClientData polling & active champion detection (:2999)
+│   │   ├── live_api.rs      # Targeted LiveClientData polling (:2999)
 │   │   └── lockfile.rs      # LCU lockfile parser, lol-gameflow Game ID & EOG stats block query
 │   │
 │   ├── discord_ipc/         # Discord Local IPC
@@ -98,7 +97,7 @@ league-voice-recorder/
 │   ├── cloud_sync.md        # Rust/Axum backend integration, DPAPI encryption, RBAC
 │   ├── system_tray.md       # Tray minimization, tooltip states, alert sound
 │   ├── configuration.md     # config.json schema, storage directory hierarchy
-│   └── api_reference.md     # Tauri IPC commands and DTO payloads
+│   └── api_reference.md     # Native Rust AppState, backend bridges, and DTO payloads
 │
 ├── locales/                 # Community i18n JSON translation files
 │   ├── en.json              # English (default fallback)
@@ -118,7 +117,7 @@ league-voice-recorder/
 │
 └── dist/                    # Compiled distribution binaries (staged releases)
     ├── LeagueVoiceRecorder.exe
-    └── LeagueVoiceRecorder_0.7.4_x64-setup.exe
+    └── LeagueVoiceRecorder_0.7.5_x64-setup.exe
 ```
 
 ---
@@ -137,10 +136,6 @@ league-voice-recorder/
   - Live client data API polling detects match pause freezes.
   - The ~280ms detection lag is permanently sliced out by truncating both loopback and mic raw disk streams in-place (`pause_and_truncate_lag`).
 - **Hands-Free Match Auto-Stop & EOG `match_data`**: When the match finishes and `<GameID>.mp3` is saved, the engine also retries `GET /lol-end-of-game/v1/eog-stats-block`, stores `recordings/match_data/{game_id}.json`, and resets UI state.
-- **Zero-Copy GPU POV Screen Recording (`src/record/screen.rs`)**:
-  - Selectable `recording_mode` (`"voice_only"`, `"screen_only"`, `"both"`); Record and Replay Auto-Sync are mutually exclusive.
-  - Captures `League of Legends (TM) Client` via `windows-capture` and feeds GPU `ID3D11Texture2D` frames directly to `IMFSinkWriter` (`MF_SINK_WRITER_D3D_MANAGER` + `MFCreateDXGISurfaceBuffer` + `IMF2DBuffer::SetCurrentLength`) at 1080p Quality-Based VBR (`4 ★ / 6 / 8 Mbps`, `30 ★ / 60 FPS`).
-  - Uses QPC-locked Discord-only WASAPI process loopback + selected mic + `paused_qpc_total` continuity, writing `recordings/pov_record/{game_id}_{champion}.mp4` independently of `<GameID>.mp3`.
 
 ### 3.2 Replay Synchronizer (`src/replay/`)
 - **ROFL Detection & Game ID Parsing**: Inspects active processes for `League of Legends.exe` containing `.rofl` command lines (`src/replay/process.rs`), parses the Game ID (e.g. `EUW1-8052864504.rofl`), and loads `<GameID>.mp3`. Once a replay session is locked (`had_active_replay`), `.rofl` command-line scanning is skipped on subsequent `50ms` ticks.
@@ -166,7 +161,7 @@ league-voice-recorder/
 ### 3.5 Remote Scrim Cloud Sync (`src/cloud_sync/`, `docs/cloud_sync.md`)
 - Seamless client for [league-voice-recorder-backend](https://github.com/betterix/league-voice-recorder-backend).
 - Encrypts API keys using Windows DPAPI (`CryptProtectData`).
-- Role-based UI adaptation (hiding `.mp3` upload controls for `pull` keys while allowing `pull`-key POV `.mp4` uploads in **🎬 POV Recordings** once the match `.mp3` exists on the server, and attaching `match_data` on `.mp3` uploads).
+- Role-based UI adaptation (hiding `.mp3` upload controls for `pull` keys and attaching `match_data` on `.mp3` uploads).
 
 ---
 
