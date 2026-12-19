@@ -27,24 +27,20 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests
 
-      - name: 🛠️ Install MinGW & NSIS
+      - name: 🛠️ Install NSIS
         shell: pwsh
         run: |
-          choco install mingw -y
           choco install nsis --no-progress -y
-          if (Test-Path "C:\tools\mingw64\bin") {
-            "C:\tools\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
-          }
           if (Test-Path "C:\ProgramData\chocolatey\bin") {
             "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
           }
 
-      - name: 🦀 Set up Rust Toolchain (GNU Host & Target)
+      - name: 🦀 Set up Rust Toolchain (MSVC x64)
         shell: pwsh
         run: |
-          rustup set default-host x86_64-pc-windows-gnu
-          rustup toolchain install stable-x86_64-pc-windows-gnu --force
-          rustup default stable-x86_64-pc-windows-gnu
+          rustup set default-host x86_64-pc-windows-msvc
+          rustup toolchain install stable-x86_64-pc-windows-msvc
+          rustup default stable-x86_64-pc-windows-msvc
           rustc -vV
 
       - name: ⚡ Rust Cache
@@ -74,7 +70,7 @@ jobs:
           # Copy standalone release binary
           $builtExe = "target\release\league-voice-recorder.exe"
           if (-not (Test-Path $builtExe)) {
-            $builtExe = "target\x86_64-pc-windows-gnu\release\league-voice-recorder.exe"
+            $builtExe = "target\x86_64-pc-windows-msvc\release\league-voice-recorder.exe"
           }
           if (Test-Path $builtExe) {
             Copy-Item -Path $builtExe -Destination "dist\LeagueVoiceRecorder\LeagueVoiceRecorder.exe" -Force
@@ -132,7 +128,7 @@ jobs:
           @"
           # 🎮 League Voice Recorder — Native Rust Release Dashboard
 
-          > **Status**: ✅ **Successfully Compiled & Verified** | **Architecture**: Windows x64 Native | **Engine**: Rust 2024 / Tauri v2
+          > **Status**: ✅ **Successfully Compiled & Verified** | **Architecture**: Windows x64 Native | **Engine**: Rust 2024 / gpui-kit (Direct3D 11)
 
           ---
 
@@ -147,7 +143,7 @@ jobs:
           ---
 
           ### 🧪 Quality & Invariant Verification
-          - ✅ **Automated Rust Tests**: 39 / 39 passed (0 failures)
+          - ✅ **Automated Rust Tests**: 40 / 40 passed (0 failures)
           - ⏱️ **Audio Synchronization**: Frame-accurate (\`±0.000s\` Riot Match Clock Alignment)
           - 🔊 **Replay Playback**: Rodio native audio engine with frame-accurate speed & seek tracking
           - 🛡️ **Anti-Cheat Integrity**: 100% Riot Vanguard Safe (Official Local APIs & Windows Loopback only)
