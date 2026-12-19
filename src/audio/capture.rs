@@ -12,16 +12,16 @@ use tracing::{debug, info, warn};
 
 /// Finds the root process ID of Discord so process loopback captures all child audio sessions.
 pub fn find_discord_root_pid() -> Option<u32> {
-    use sysinfo::{ProcessesToUpdate, System};
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
     let mut sys = System::new().ok()?;
-    sys.refresh_processes(ProcessesToUpdate::All, true);
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
 
     let discord_pids: HashSet<u32> = sys
         .processes()
         .iter()
         .filter(|(_, p)| {
-            let name = p.name().to_string_lossy().to_lowercase();
-            name == "discord.exe" || name == "discord"
+            let name = p.name().to_string_lossy();
+            name.eq_ignore_ascii_case("discord.exe") || name.eq_ignore_ascii_case("discord")
         })
         .map(|(pid, _)| pid.as_u32())
         .collect();
@@ -49,7 +49,6 @@ pub fn find_discord_root_pid() -> Option<u32> {
 enum AudioWriteOp {
     Data(Vec<i16>),
     TruncateBytes(u64),
-    Clear,
 }
 
 fn spawn_audio_writer(path: PathBuf, rx: Receiver<AudioWriteOp>) -> JoinHandle<()> {
@@ -87,12 +86,6 @@ fn spawn_audio_writer(path: PathBuf, rx: Receiver<AudioWriteOp>) -> JoinHandle<(
                     let new_pos = cur_pos.saturating_sub(bytes_to_cut);
                     if let Ok(()) = writer.get_mut().set_len(new_pos) {
                         let _ = writer.seek(SeekFrom::Start(new_pos));
-                    }
-                }
-                AudioWriteOp::Clear => {
-                    let _ = writer.flush();
-                    if let Ok(()) = writer.get_mut().set_len(0) {
-                        let _ = writer.seek(SeekFrom::Start(0));
                     }
                 }
             }
@@ -281,8 +274,8 @@ impl AudioCaptureManager {
 
                 let stream_res = match sample_format {
                     SampleFormat::F32 => {
-                        let mute_f32 = mute_clone.clone();
-                        let tx_f32 = tx.clone();
+                        let mute_f32 = mute_clone;
+                        let tx_f32 = tx;
                         device.build_input_stream(
                             config.clone().into(),
                             move |data: &[f32], _| {
@@ -326,8 +319,8 @@ impl AudioCaptureManager {
                         )
                     }
                     SampleFormat::I16 => {
-                        let mute_i16 = mute_clone.clone();
-                        let tx_i16 = tx.clone();
+                        let mute_i16 = mute_clone;
+                        let tx_i16 = tx;
                         device.build_input_stream(
                             config.clone().into(),
                             move |data: &[i16], _| {
@@ -371,8 +364,8 @@ impl AudioCaptureManager {
                         )
                     }
                     SampleFormat::I32 => {
-                        let mute_i32 = mute_clone.clone();
-                        let tx_i32 = tx.clone();
+                        let mute_i32 = mute_clone;
+                        let tx_i32 = tx;
                         device.build_input_stream(
                             config.clone().into(),
                             move |data: &[i32], _| {
@@ -416,8 +409,8 @@ impl AudioCaptureManager {
                         )
                     }
                     SampleFormat::U16 => {
-                        let mute_u16 = mute_clone.clone();
-                        let tx_u16 = tx.clone();
+                        let mute_u16 = mute_clone;
+                        let tx_u16 = tx;
                         device.build_input_stream(
                             config.clone().into(),
                             move |data: &[u16], _| {
@@ -498,7 +491,7 @@ impl AudioCaptureManager {
             let stop_flag = Arc::new(AtomicBool::new(false));
             self._process_loopback_stop = Some(stop_flag.clone());
 
-            let tx = loop_sender.clone();
+            let tx = loop_sender;
             let pause_clone = self.is_paused.clone();
             let peak_clone = self.loopback_peak.clone();
 
@@ -932,20 +925,6 @@ impl AudioCaptureManager {
         let _ = std::fs::remove_file(&loop_path);
         let _ = std::fs::remove_file(&mic_path);
         (loop_bytes, mic_bytes)
-    }
-
-    /// Truncates the disk temp files back to 0 bytes when match clock starts.
-    pub fn clear_buffers(&self) {
-        if let Ok(tx) = self.mic_tx.lock() {
-            if let Some(ref sender) = *tx {
-                let _ = sender.send(AudioWriteOp::Clear);
-            }
-        }
-        if let Ok(tx) = self.loopback_tx.lock() {
-            if let Some(ref sender) = *tx {
-                let _ = sender.send(AudioWriteOp::Clear);
-            }
-        }
     }
 
     pub fn get_peaks(&self) -> (f32, f32) {

@@ -148,6 +148,7 @@ impl AudioFinalizer {
             };
 
             let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(8);
+            let (recycle_tx, recycle_rx) = mpsc::sync_channel::<Vec<u8>>(8);
             let mut producer_err: Option<std::io::Error> = None;
 
             let mut encode_err: Option<std::io::Error> = None;
@@ -156,7 +157,12 @@ impl AudioFinalizer {
                 scope.spawn(move || {
                     while silence_remaining_bytes > 0 {
                         let s_bytes = silence_remaining_bytes.min(CHUNK_BYTES);
-                        if tx.send(vec![0u8; s_bytes]).is_err() {
+                        let mut silence_buf = recycle_rx
+                            .try_recv()
+                            .unwrap_or_else(|_| Vec::with_capacity(CHUNK_BYTES));
+                        silence_buf.clear();
+                        silence_buf.resize(s_bytes, 0);
+                        if tx.send(silence_buf).is_err() {
                             return;
                         }
                         silence_remaining_bytes -= s_bytes;
@@ -184,25 +190,29 @@ impl AudioFinalizer {
                             break;
                         }
 
+                        let min_bytes = n_disc.min(n_mic);
                         let max_bytes = n_disc.max(n_mic);
-                        let samples = max_bytes / 2;
-                        let mut mixed_buf = vec![0u8; max_bytes];
+                        let mut mixed_buf = recycle_rx
+                            .try_recv()
+                            .unwrap_or_else(|_| Vec::with_capacity(CHUNK_BYTES));
+                        mixed_buf.resize(max_bytes, 0);
 
-                        for i in 0..samples {
-                            let d = if i * 2 + 1 < n_disc {
-                                i16::from_le_bytes([disc_buf[i * 2], disc_buf[i * 2 + 1]]) as i32
-                            } else {
-                                0
-                            };
-                            let m = if i * 2 + 1 < n_mic {
-                                i16::from_le_bytes([mic_buf[i * 2], mic_buf[i * 2 + 1]]) as i32
-                            } else {
-                                0
-                            };
-                            let mixed = (d + m).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
-                            let b = mixed.to_le_bytes();
-                            mixed_buf[i * 2] = b[0];
-                            mixed_buf[i * 2 + 1] = b[1];
+                        for ((dc, mc), out) in disc_buf[..min_bytes]
+                            .chunks_exact(2)
+                            .zip(mic_buf[..min_bytes].chunks_exact(2))
+                            .zip(mixed_buf[..min_bytes].chunks_exact_mut(2))
+                        {
+                            let d = i16::from_le_bytes([dc[0], dc[1]]);
+                            let m = i16::from_le_bytes([mc[0], mc[1]]);
+                            out.copy_from_slice(&d.saturating_add(m).to_le_bytes());
+                        }
+
+                        if n_disc > min_bytes {
+                            mixed_buf[min_bytes..n_disc]
+                                .copy_from_slice(&disc_buf[min_bytes..n_disc]);
+                        } else if n_mic > min_bytes {
+                            mixed_buf[min_bytes..n_mic]
+                                .copy_from_slice(&mic_buf[min_bytes..n_mic]);
                         }
 
                         if tx.send(mixed_buf).is_err() {
@@ -230,6 +240,7 @@ impl AudioFinalizer {
                             }
                         }
                     }
+                    let _ = recycle_tx.try_send(pcm_block);
                 }
 
                 encoder.finish();
