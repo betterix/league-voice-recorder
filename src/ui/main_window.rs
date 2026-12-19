@@ -304,7 +304,7 @@ impl MainWindowView {
         } else {
             startup_cache.cloud_role.clone()
         };
-        let cached_patch = startup_cache.active_patch.clone();
+        let cached_patch = startup_cache.active_patch;
         let mic_select = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(mic_labels),
@@ -345,8 +345,12 @@ impl MainWindowView {
                 SliderValue::Single(v) => *v,
                 SliderValue::Range(_, v) => *v,
             };
-            this.cfg.hud_opacity = (pct / 100.0).clamp(0.4, 1.0);
-            let _ = this.cfg.save();
+            let op = (pct / 100.0).clamp(0.4, 1.0);
+            this.cfg.hud_opacity = op;
+            this.state.hud_opacity.store(op.to_bits(), Ordering::Relaxed);
+            if matches!(ev, SliderEvent::Release(_)) {
+                let _ = this.cfg.save();
+            }
             cx.notify();
         })
         .detach();
@@ -413,8 +417,8 @@ impl MainWindowView {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let view = Self {
-            state: state.clone(),
-            tokio_handle: tokio_handle.clone(),
+            state: state,
+            tokio_handle: tokio_handle,
             cfg,
             theme,
             active_tab: ActiveTab::Log,
@@ -578,22 +582,36 @@ impl MainWindowView {
         // 2. Fast 60 FPS UI ticker (16ms for silky VU meters & live state, 60ms when silent/idle)
         cx.spawn_in(window, async move |this, cx| {
             let mut tick_count: u64 = 0;
+            let mut was_tray_hidden = false;
             loop {
-                let is_animating = this
-                    .read_with(cx, |v, _| {
+                let tray_hidden = app_backend::TRAY_MINIMIZED_FLAG.load(Ordering::Relaxed);
+                let restored_from_tray = was_tray_hidden && !tray_hidden;
+                was_tray_hidden = tray_hidden;
+
+                let is_animating = if tray_hidden {
+                    false
+                } else {
+                    this.read_with(cx, |v, _| {
                         v.is_recording
                             || v.is_replay_sync
                             || v.vp_modal_open
                             || v.smooth_app > 0.001
                             || v.smooth_mic > 0.001
                     })
-                    .unwrap_or(false);
-                let sleep_ms = if is_animating { 16 } else { 50 };
+                    .unwrap_or(false)
+                };
+                let sleep_ms = if tray_hidden {
+                    500
+                } else if is_animating {
+                    16
+                } else {
+                    50
+                };
                 cx.background_executor().timer(Duration::from_millis(sleep_ms)).await;
                 tick_count = tick_count.wrapping_add(1);
 
                 let ok = this.update_in(cx, |view, window, cx| {
-                    let mut changed = false;
+                    let mut changed = restored_from_tray;
 
                     // Sync external volume & lock changes (e.g. from HUD overlay or hotkey)
                     let state_vol = view
@@ -707,14 +725,14 @@ impl MainWindowView {
 
                     // Debug telemetry every ~1s when panel visible
                     let mod_div = if is_animating { 60 } else { 20 };
-                    if view.debug_panel_visible && view.active_tab == ActiveTab::Log && tick_count % mod_div == 0 {
+                    if !tray_hidden && view.debug_panel_visible && view.active_tab == ActiveTab::Log && tick_count % mod_div == 0 {
                         view.telemetry = app_backend::get_telemetry_sync(&view.state);
                         changed = true;
                     }
 
-                    // Health check every ~5s
+                    // Health check every ~5s (skipped while minimized to tray, immediate on restore)
                     let health_div = if is_animating { 300 } else { 100 };
-                    if tick_count % health_div == 0 {
+                    if !tray_hidden && (restored_from_tray || tick_count % health_div == 0) {
                         let tokio_h = view.tokio_handle.clone();
                         let weak = cx.entity().downgrade();
                         cx.spawn(async move |_, cx| {
@@ -734,7 +752,7 @@ impl MainWindowView {
                         .detach();
                     }
 
-                    if changed {
+                    if changed && !tray_hidden {
                         cx.notify();
                         #[cfg(windows)]
                         app_backend::invalidate_main_hwnd();
@@ -865,6 +883,10 @@ impl MainWindowView {
         }
         self.state.hud_locked.store(self.cfg.hud_locked, Ordering::SeqCst);
         self.state.hud_overlay_enabled.store(self.cfg.hud_overlay_enabled, Ordering::SeqCst);
+        self.state.hud_opacity.store(self.cfg.hud_opacity.to_bits(), Ordering::Relaxed);
+        self.state.auto_start_champ_select.store(self.cfg.auto_start_champ_select, Ordering::Relaxed);
+        self.state.auto_start_replay.store(self.cfg.auto_start_replay, Ordering::Relaxed);
+        app_backend::MINIMIZE_TO_TRAY.store(self.cfg.minimize_to_tray, Ordering::Relaxed);
         let _ = self.cfg.save();
     }
 
@@ -2238,6 +2260,7 @@ impl MainWindowView {
                                     .checked(self.cfg.auto_start_champ_select)
                                     .on_click(cx.listener(|this, checked, _, cx| {
                                         this.cfg.auto_start_champ_select = *checked;
+                                        this.state.auto_start_champ_select.store(*checked, Ordering::Relaxed);
                                         let _ = this.cfg.save();
                                         cx.notify();
                                     })),
@@ -2259,6 +2282,7 @@ impl MainWindowView {
                                     .checked(self.cfg.auto_start_replay)
                                     .on_click(cx.listener(|this, checked, _, cx| {
                                         this.cfg.auto_start_replay = *checked;
+                                        this.state.auto_start_replay.store(*checked, Ordering::Relaxed);
                                         let _ = this.cfg.save();
                                         cx.notify();
                                     })),
@@ -2280,6 +2304,7 @@ impl MainWindowView {
                                     .checked(self.cfg.minimize_to_tray)
                                     .on_click(cx.listener(|this, checked, _, cx| {
                                         this.cfg.minimize_to_tray = *checked;
+                                        app_backend::MINIMIZE_TO_TRAY.store(*checked, Ordering::Relaxed);
                                         let _ = this.cfg.save();
                                         cx.notify();
                                     })),

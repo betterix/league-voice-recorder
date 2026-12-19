@@ -71,8 +71,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return rt.block_on(app_backend::run_headless_mode());
     }
 
-    let app_state = state.clone();
-    let app_tokio = tokio_handle.clone();
+    let app_state = state;
+    let app_tokio = tokio_handle;
     let _rt_guard = rt.enter();
 
     gpui_kit::application()
@@ -122,11 +122,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     continue;
                 }
 
-                let cfg = match AppConfig::load() {
-                    Ok(c) => c,
-                    Err(_) => continue,
-                };
-                if !cfg.auto_start_champ_select && !cfg.auto_start_replay {
+                let auto_champ = auto_state.auto_start_champ_select.load(Ordering::Relaxed);
+                let auto_replay = auto_state.auto_start_replay.load(Ordering::Relaxed);
+                if !auto_champ && !auto_replay {
                     continue;
                 }
 
@@ -163,11 +161,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 let is_replay_mode = rofl_detected || replay_api_active || lcu_phase == "WatchInProgress";
                 if is_replay_mode {
-                    if cfg.auto_start_replay && !auto_state.rep_active.load(Ordering::SeqCst) {
+                    if auto_replay && !auto_state.rep_active.load(Ordering::SeqCst) {
                         auto_state.log("▶ Auto-detect: League replay detected! Auto-starting replay auto-sync...");
                         auto_state.start_replay();
                     }
-                } else if cfg.auto_start_champ_select {
+                } else if auto_champ {
                     if (lcu_phase == "ChampSelect" || lcu_phase == "InProgress") && lcu_phase != last_phase {
                         auto_state.log(&format!("🎮 Auto-detect: League entered {}! Auto-starting recording watcher...", lcu_phase));
                         last_phase = lcu_phase.clone();
@@ -204,7 +202,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
 
         // Coordinator task: Tray setup (deferred until window opens), Tray events, Tray Toast, and On-Demand HUD Overlay
-        let coord_state = app_state.clone();
+        let coord_state = app_state;
         let mut overlay_handle: Option<AnyWindowHandle> = None;
         let mut last_tooltip = String::from("League Voice Recorder: Idle");
 

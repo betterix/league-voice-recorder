@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 use tracing::info;
@@ -19,6 +19,7 @@ pub static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 pub static DORMANT_PREWARM: AtomicBool = AtomicBool::new(false);
 pub static TRAY_MINIMIZED_FLAG: AtomicBool = AtomicBool::new(false);
 pub static TRAY_TOAST_PENDING: AtomicBool = AtomicBool::new(false);
+pub static MINIMIZE_TO_TRAY: AtomicBool = AtomicBool::new(true);
 
 pub fn get_timestamp() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
@@ -92,6 +93,9 @@ pub struct AppState {
     pub hud_preview_mode: Arc<Mutex<Option<String>>>,
     pub hud_locked: Arc<AtomicBool>,
     pub hud_overlay_enabled: Arc<AtomicBool>,
+    pub hud_opacity: Arc<AtomicU32>,
+    pub auto_start_champ_select: Arc<AtomicBool>,
+    pub auto_start_replay: Arc<AtomicBool>,
     pub base_game_time: Arc<Mutex<Option<String>>>,
     pub active_game_patch: Arc<Mutex<Option<String>>>,
     pub update_progress: Arc<Mutex<Option<DownloadProgress>>>,
@@ -110,6 +114,7 @@ impl Default for AppState {
         let shutdown_signal = Arc::new(AtomicBool::new(false));
 
         let initial_cfg = AppConfig::load().unwrap_or_default();
+        MINIMIZE_TO_TRAY.store(initial_cfg.minimize_to_tray, Ordering::Relaxed);
         let preview_capture = Arc::new(Mutex::new(AudioCaptureManager::new()));
         let audio_levels = Arc::new(Mutex::new((0.0f32, 0.0f32)));
         let rec_active = Arc::new(AtomicBool::new(false));
@@ -132,6 +137,9 @@ impl Default for AppState {
             hud_preview_mode: Arc::new(Mutex::new(None)),
             hud_locked: Arc::new(AtomicBool::new(initial_cfg.hud_locked)),
             hud_overlay_enabled: Arc::new(AtomicBool::new(initial_cfg.hud_overlay_enabled)),
+            hud_opacity: Arc::new(AtomicU32::new(initial_cfg.hud_opacity.to_bits())),
+            auto_start_champ_select: Arc::new(AtomicBool::new(initial_cfg.auto_start_champ_select)),
+            auto_start_replay: Arc::new(AtomicBool::new(initial_cfg.auto_start_replay)),
             base_game_time: Arc::new(Mutex::new(None)),
             active_game_patch: Arc::new(Mutex::new(None)),
             update_progress: Arc::new(Mutex::new(None)),
@@ -148,9 +156,7 @@ impl AppState {
 
     pub fn drain_logs(&self) -> Vec<String> {
         if let Ok(mut q) = self.log_queue.lock() {
-            let out = q.clone();
-            q.clear();
-            out
+            std::mem::take(&mut *q)
         } else {
             Vec::new()
         }
@@ -741,11 +747,8 @@ pub async fn save_recording_metadata_async(
 }
 
 #[derive(Clone, Debug, Default)]
-#[allow(dead_code)]
 pub struct PlaybackStateDto {
-    pub active: bool,
     pub paused: bool,
-    pub finished: bool,
     pub position_secs: f64,
     pub duration_secs: f64,
 }
@@ -789,9 +792,7 @@ pub fn play_recording_sync(filename: &str, state: &AppState) -> Result<PlaybackS
     }
 
     Ok(PlaybackStateDto {
-        active: true,
         paused: false,
-        finished: false,
         position_secs: 0.0,
         duration_secs,
     })
@@ -803,9 +804,7 @@ pub fn get_playback_state_sync(state: &AppState) -> PlaybackStateDto {
             let dur = p.total_duration().map(|d| d.as_secs_f64()).unwrap_or(0.0);
             let pos = p.get_pos().as_secs_f64().min(if dur > 0.0 { dur } else { f64::MAX });
             return PlaybackStateDto {
-                active: true,
                 paused: p.is_paused(),
-                finished: p.is_empty(),
                 position_secs: pos,
                 duration_secs: dur,
             };
@@ -874,19 +873,41 @@ pub fn get_system_health_sync() -> SystemHealthDto {
     let mut discord_running = false;
     let mut league_running = false;
 
-    if let Ok(mut sys) = sysinfo::System::new() {
+    static HEALTH_SYS: Mutex<Option<sysinfo::System>> = Mutex::new(None);
+    if let Ok(mut lk) = HEALTH_SYS.lock() {
+        let sys = match *lk {
+            Some(ref mut s) => s,
+            None => {
+                if let Ok(new_sys) = sysinfo::System::new() {
+                    *lk = Some(new_sys);
+                    lk.as_mut().unwrap()
+                } else {
+                    return SystemHealthDto {
+                        discord_running: false,
+                        league_running: false,
+                        replay_api_enabled: ReplayConfigManager::check_replay_api_status().0,
+                    };
+                }
+            }
+        };
         sys.refresh_processes_specifics(
             sysinfo::ProcessesToUpdate::All,
             true,
             sysinfo::ProcessRefreshKind::nothing(),
         );
 
+        let contains_ci = |haystack: &str, needle: &str| -> bool {
+            haystack
+                .as_bytes()
+                .windows(needle.len())
+                .any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+        };
         for (_pid, proc) in sys.processes() {
-            let name = proc.name().to_string_lossy().to_lowercase();
-            if name.contains("discord") {
+            let name = proc.name().to_string_lossy();
+            if contains_ci(&name, "discord") {
                 discord_running = true;
             }
-            if name.contains("leagueclient") || name.contains("league of legends") {
+            if contains_ci(&name, "leagueclient") || contains_ci(&name, "league of legends") {
                 league_running = true;
             }
             if discord_running && league_running {
@@ -1093,12 +1114,12 @@ pub fn get_telemetry_sync(state: &AppState) -> TelemetryDto {
                 .with_cpu();
             if lk.is_none() {
                 if let Ok(mut sys) = sysinfo::System::new() {
-                    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, refresh_kind);
+                    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&[pid]), false, refresh_kind);
                     *lk = Some((sys, std::time::Instant::now()));
                 }
             } else if let Some((ref mut sys, ref mut last_time)) = *lk {
                 if last_time.elapsed() >= std::time::Duration::from_millis(500) {
-                    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, refresh_kind);
+                    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&[pid]), false, refresh_kind);
                     *last_time = std::time::Instant::now();
                 }
             }
@@ -1134,7 +1155,6 @@ pub fn get_telemetry_sync(state: &AppState) -> TelemetryDto {
 }
 
 #[derive(Clone, Debug, Default)]
-#[allow(dead_code)]
 pub struct HudDataDto {
     pub mode: String, // "RECORD" or "REPLAY"
     pub visible: bool,
@@ -1143,11 +1163,9 @@ pub struct HudDataDto {
     pub mic_level: f32,
     pub discord_level: f32,
     pub is_paused: bool,
-    pub is_muted: bool,
     pub is_discord_muted: bool,
     pub current_time: f64,
     pub total_duration: f64,
-    pub speed: f64,
     pub volume: u32,
     pub locked: bool,
     pub opacity: f32,
@@ -1160,11 +1178,11 @@ pub fn get_hud_data_sync(state: &AppState) -> HudDataDto {
     let rep_stat = state.rep_status.lock().map(|s| s.0.clone()).unwrap_or_default();
     let clk = state.match_time.lock().ok().and_then(|c| c.clone()).unwrap_or_else(|| "00:00".to_string());
     let (mic, app) = state.audio_levels.lock().map(|l| *l).unwrap_or((0.0, 0.0));
-    let (cur_t, tot_d, spd) = state.replay_time.lock().map(|t| *t).unwrap_or((0.0, 1800.0, 1.0));
+    let (cur_t, tot_d, _spd) = state.replay_time.lock().map(|t| *t).unwrap_or((0.0, 1800.0, 1.0));
     let vol_norm = state.replay_volume.lock().map(|v| *v).unwrap_or(1.0);
     let vol_int = (vol_norm * 100.0).round() as u32;
     let locked = state.hud_locked.load(Ordering::SeqCst);
-    let opacity = AppConfig::load().map(|c| c.hud_opacity).unwrap_or(0.85);
+    let opacity = f32::from_bits(state.hud_opacity.load(Ordering::Relaxed));
     let preview = state.hud_preview_mode.lock().ok().and_then(|m| m.clone());
 
     let is_saving = rec_stat == "SAVING" || rec_stat == "SAVED";
@@ -1189,11 +1207,9 @@ pub fn get_hud_data_sync(state: &AppState) -> HudDataDto {
         mic_level: mic,
         discord_level: app,
         is_paused: rec_stat == "PAUSED" || rep_stat == "PAUSED",
-        is_muted: vol_int == 0,
         is_discord_muted: state.discord_voice.is_muted(),
         current_time: cur_t,
         total_duration: tot_d,
-        speed: spd,
         volume: vol_int,
         locked,
         opacity,
@@ -1692,7 +1708,7 @@ pub fn install_main_window_hook(hwnd: isize) {
         if (msg == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_MINIMIZE)
             || (msg == WM_SIZE && wparam == SIZE_MINIMIZED)
         {
-            let minimize_to_tray = AppConfig::load().map(|c| c.minimize_to_tray).unwrap_or(true);
+            let minimize_to_tray = MINIMIZE_TO_TRAY.load(Ordering::Relaxed);
             if minimize_to_tray && (TRAY_MINIMIZED_FLAG.load(Ordering::SeqCst) || is_titlebar_minimize_click()) {
                 if !TRAY_MINIMIZED_FLAG.swap(true, Ordering::SeqCst) {
                     TRAY_TOAST_PENDING.store(true, Ordering::SeqCst);

@@ -15,6 +15,7 @@ pub struct HudOverlayView {
     pub last_applied_opacity: f32,
     pub is_dragging_vol: bool,
     pub last_pos: Option<(i32, i32)>,
+    pub pending_pos_save: Option<(i32, i32, std::time::Instant)>,
 }
 
 fn scale_audio(peak: f32) -> f32 {
@@ -54,11 +55,17 @@ impl HudOverlayView {
                         if let Some(pos) = app_backend::get_window_top_left(hwnd) {
                             if view.last_pos != Some(pos) {
                                 view.last_pos = Some(pos);
-                                if let Ok(mut cfg) = league_voice_recorder::config::AppConfig::load() {
-                                    cfg.hud_x = pos.0;
-                                    cfg.hud_y = pos.1;
-                                    let _ = cfg.save();
-                                }
+                                view.pending_pos_save = Some((pos.0, pos.1, std::time::Instant::now()));
+                            }
+                        }
+                    }
+                    if let Some((x, y, since)) = view.pending_pos_save {
+                        if since.elapsed() >= Duration::from_millis(350) {
+                            view.pending_pos_save = None;
+                            if let Ok(mut cfg) = league_voice_recorder::config::AppConfig::load() {
+                                cfg.hud_x = x;
+                                cfg.hud_y = y;
+                                let _ = cfg.save();
                             }
                         }
                     }
@@ -96,6 +103,7 @@ impl HudOverlayView {
             last_applied_opacity: init_op,
             is_dragging_vol: false,
             last_pos: None,
+            pending_pos_save: None,
         }
     }
 

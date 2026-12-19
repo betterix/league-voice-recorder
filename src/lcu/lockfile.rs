@@ -1,6 +1,16 @@
 use std::path::{Path, PathBuf};
 use sysinfo::System;
 
+fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
 #[derive(Debug, Clone)]
 pub struct LcuCredentials {
     pub process_name: String,
@@ -61,8 +71,8 @@ impl LcuCredentials {
             );
 
             for (_pid, proc) in sys.processes() {
-                let name = proc.name().to_string_lossy().to_lowercase();
-                if name.contains("leagueclient") || name.contains("league of legends") {
+                let name = proc.name().to_string_lossy();
+                if contains_ascii_ignore_case(&name, "leagueclient") || contains_ascii_ignore_case(&name, "league of legends") {
                     if let Some(exe) = proc.exe() {
                         if let Some(dir) = exe.parent() {
                             if is_valid(dir) {
@@ -351,11 +361,11 @@ impl LcuCredentials {
                 let mut client = false;
                 let mut game = false;
                 for (_pid, proc) in sys.processes() {
-                    let name = proc.name().to_string_lossy().to_lowercase();
-                    if name.contains("leagueclient") {
+                    let name = proc.name().to_string_lossy();
+                    if contains_ascii_ignore_case(&name, "leagueclient") {
                         client = true;
                     }
-                    if name == "league of legends.exe" || name.contains("league of legends") {
+                    if contains_ascii_ignore_case(&name, "league of legends") {
                         game = true;
                     }
                     if client && game {
@@ -377,11 +387,11 @@ impl LcuCredentials {
             let mut client = false;
             let mut game = false;
             for (_pid, proc) in sys.processes() {
-                let name = proc.name().to_string_lossy().to_lowercase();
-                if name.contains("leagueclient") {
+                let name = proc.name().to_string_lossy();
+                if contains_ascii_ignore_case(&name, "leagueclient") {
                     client = true;
                 }
-                if name == "league of legends.exe" || name.contains("league of legends") {
+                if contains_ascii_ignore_case(&name, "league of legends") {
                     game = true;
                 }
                 if client && game {

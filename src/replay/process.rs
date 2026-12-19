@@ -11,14 +11,19 @@ impl RoflProcessDetector {
             return None;
         }
 
-        static CACHE: std::sync::Mutex<Option<(std::time::Instant, Option<(String, PathBuf)>)>> = std::sync::Mutex::new(None);
+        static CACHE: std::sync::Mutex<Option<(System, std::time::Instant, Option<(String, PathBuf)>)>> = std::sync::Mutex::new(None);
         if let Ok(mut lk) = CACHE.lock() {
-            if let Some((inst, ref res)) = *lk {
+            let sys = if let Some((ref mut existing_sys, ref mut inst, ref mut res)) = *lk {
                 if inst.elapsed() < std::time::Duration::from_millis(800) {
                     return res.clone();
                 }
-            }
-            let Ok(mut sys) = System::new() else { return None; };
+                existing_sys
+            } else {
+                let Ok(new_sys) = System::new() else { return None; };
+                *lk = Some((new_sys, std::time::Instant::now(), None));
+                &mut lk.as_mut().unwrap().0
+            };
+
             sys.refresh_processes_specifics(
                 ProcessesToUpdate::All,
                 true,
@@ -26,13 +31,19 @@ impl RoflProcessDetector {
             );
 
             let mut found = None;
+            let contains_ci = |haystack: &str, needle: &str| -> bool {
+                haystack
+                    .as_bytes()
+                    .windows(needle.len())
+                    .any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+            };
             for (_pid, proc) in sys.processes() {
-                let name = proc.name().to_string_lossy().to_lowercase();
-                if name.contains("league of legends") {
+                let name = proc.name().to_string_lossy();
+                if contains_ci(&name, "league of legends") {
                     for arg in proc.cmd() {
                         let arg_str = arg.to_string_lossy();
                         let clean_str = arg_str.trim().trim_matches(|c| c == '"' || c == '\'');
-                        if clean_str.to_lowercase().contains(".rofl") {
+                        if contains_ci(clean_str, ".rofl") {
                             // Extract file path portion (handling potential -GameLaunch= or quotes)
                             let file_str = if let Some(idx) = clean_str.find('=') {
                                 clean_str[idx + 1..].trim().trim_matches(|c| c == '"' || c == '\'')
@@ -51,7 +62,10 @@ impl RoflProcessDetector {
                     }
                 }
             }
-            *lk = Some((std::time::Instant::now(), found.clone()));
+            if let Some((_, ref mut inst, ref mut res)) = *lk {
+                *inst = std::time::Instant::now();
+                *res = found.clone();
+            }
             found
         } else {
             None
