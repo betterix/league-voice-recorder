@@ -18,6 +18,20 @@ ManifestDPIAware true
 !define APP_EXE "LeagueVoiceRecorder.exe"
 !define APP_ID "com.betterix.leaguevoicerecorder"
 
+; Close any running instance gracefully via native Win32 WM_CLOSE (zero plugins, zero taskkill)
+!macro CloseRunningApp
+    FindWindow $0 "" "League Voice Recorder & Replay Synchronizer"
+    ${If} $0 != 0
+        SendMessage $0 ${WM_CLOSE} 0 0 /TIMEOUT=2000
+        Sleep 500
+    ${EndIf}
+    FindWindow $0 "" "${APP_NAME}"
+    ${If} $0 != 0
+        SendMessage $0 ${WM_CLOSE} 0 0 /TIMEOUT=2000
+        Sleep 500
+    ${EndIf}
+!macroend
+
 ; Product Name displayed in installer window title and taskbar
 Name "${APP_NAME}"
 
@@ -95,9 +109,8 @@ Function .onInit
         !insertmacro MUI_LANGDLL_DISPLAY
     ${EndIf}
 
-    ; Gracefully and forcefully terminate any active running instance (preventing file lock errors)
-    nsExec::Exec 'taskkill /F /IM "${APP_EXE}" /T'
-    Sleep 500
+    ; Gracefully close any active running instance via native WM_CLOSE (no nsExec/taskkill)
+    !insertmacro CloseRunningApp
 
     ; Detect legacy Python Inno Setup installation (unins000.exe)
     StrCpy $R0 ""
@@ -142,9 +155,8 @@ Section "MainProgram" SecMain
     SetShellVarContext current
     SetOutPath "$INSTDIR"
 
-    ; Gracefully and forcefully terminate any active running instance (preventing file lock errors)
-    nsExec::Exec 'taskkill /F /IM "${APP_EXE}" /T'
-    Sleep 500
+    ; Gracefully close any active running instance via native WM_CLOSE (no nsExec/taskkill)
+    !insertmacro CloseRunningApp
 
     ; Clean up any leftover legacy uninstaller files if present
     Delete "$INSTDIR\unins000.exe"
@@ -191,9 +203,8 @@ SectionEnd
 Section "Uninstall"
     SetShellVarContext current
 
-    ; Gracefully and forcefully terminate any active running instance
-    nsExec::Exec 'taskkill /F /IM "${APP_EXE}" /T'
-    Sleep 500
+    ; Gracefully close any active running instance via native WM_CLOSE (no nsExec/taskkill)
+    !insertmacro CloseRunningApp
 
     ; Delete Installed Files & Documentation
     Delete "$INSTDIR\${APP_EXE}"
