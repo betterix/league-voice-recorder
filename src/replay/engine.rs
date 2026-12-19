@@ -416,13 +416,13 @@ mod tests {
 
         // 2. Cross-match: replay is EUW1-8018190134, file is 8018190134.mp3
         let matched_prefix = find_matching_audio_file(&temp_dir, "EUW1-8018190134");
-        assert_eq!(matched_prefix, Some(file_numeric.clone()));
+        assert_eq!(matched_prefix, Some(file_numeric));
 
         // 3. Reverse cross-match: file is EUW1_99887766.mp3, replay is 99887766
         let file_prefixed = temp_dir.join("EUW1_99887766.mp3");
         std::fs::write(&file_prefixed, &dummy_mp3_data).unwrap();
         let matched_reverse = find_matching_audio_file(&temp_dir, "99887766");
-        assert_eq!(matched_reverse, Some(file_prefixed.clone()));
+        assert_eq!(matched_reverse, Some(file_prefixed));
 
         // 4. Non-matching ID returns None
         let unmatched = find_matching_audio_file(&temp_dir, "1122334455");

@@ -292,7 +292,7 @@ mod tests {
         assert_eq!(reloaded.remote_api_key, "super_secret_pull_key", "API key was erased on partial save!");
 
         // 4. Explicit user clear action using __CLEAR__ sentinel: must clear encrypted key
-        let mut cleared = reloaded.clone();
+        let mut cleared = reloaded;
         cleared.remote_api_key = "__CLEAR__".to_string();
         cleared.save().unwrap();
 
