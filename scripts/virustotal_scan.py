@@ -7,21 +7,22 @@ and appends verified scan links and SHA256 checksums to the GitHub Release.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import glob
 import hashlib
+import io
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
+from pathlib import Path
+from typing import Any
 
 # Ensure Windows consoles don't crash on unicode emojis (e.g. 🛡️)
-if hasattr(sys.stdout, "reconfigure"):
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+for _stream in (sys.stdout, sys.stderr):
+    if isinstance(_stream, io.TextIOWrapper):
+        with contextlib.suppress(OSError, ValueError):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
 
 try:
     import requests
@@ -41,7 +42,7 @@ def compute_sha256(filepath: str | Path) -> str:
     return hasher.hexdigest().lower()
 
 
-def scan_file_virustotal(filepath: str | Path, api_key: str) -> dict:
+def scan_file_virustotal(filepath: str | Path, api_key: str) -> dict[str, Any]:
     """
     Checks or uploads a binary to VirusTotal API v3.
     Handles files <= 32MB and > 32MB (via upload_url).
@@ -82,7 +83,7 @@ def scan_file_virustotal(filepath: str | Path, api_key: str) -> dict:
             print("[VT] File not previously seen on VirusTotal. Uploading...")
         else:
             print(f"[VT] Warning: Unexpected response checking hash: {check_resp.status_code} {check_resp.text}")
-    except Exception as e:
+    except (requests.RequestException, ValueError) as e:
         print(f"[VT] Warning during hash lookup: {e}")
 
     # Step 2: Upload file
@@ -135,7 +136,7 @@ def scan_file_virustotal(filepath: str | Path, api_key: str) -> dict:
                 "url": report_url,
                 "status": "submitted",
             }
-    except Exception as e:
+    except (requests.RequestException, OSError, ValueError) as e:
         print(f"[VT] Error uploading '{filename}': {e}")
         return {
             "name": filename,
@@ -147,7 +148,7 @@ def scan_file_virustotal(filepath: str | Path, api_key: str) -> dict:
         }
 
 
-def format_markdown_report(results: list[dict]) -> str:
+def format_markdown_report(results: list[dict[str, Any]]) -> str:
     """Formats the VirusTotal scan results into a clean markdown section."""
     lines = [
         "---",
@@ -213,7 +214,7 @@ def append_to_github_release(tag: str, report_markdown: str) -> bool:
         temp_file.unlink(missing_ok=True)
         print(f"[SUCCESS] Successfully updated GitHub Release '{tag}' with VirusTotal verification links!")
         return True
-    except Exception as e:
+    except (subprocess.SubprocessError, OSError) as e:
         print(f"[ERROR] Failed to update GitHub Release via 'gh' CLI: {e}", file=sys.stderr)
         return False
 
@@ -244,7 +245,7 @@ def main() -> None:
         sys.exit(0)
 
     print(f"[VT] Found {len(matched_files)} files to verify on VirusTotal.")
-    results = []
+    results: list[dict[str, Any]] = []
 
     for idx, filepath in enumerate(matched_files):
         # Rate limit protection: VirusTotal free tier allows 4 requests per minute.
@@ -260,11 +261,9 @@ def main() -> None:
     print("\n--- Generated Markdown ---")
     try:
         print(report_md)
-    except Exception:
-        try:
+    except UnicodeEncodeError:
+        with contextlib.suppress(OSError):
             sys.stdout.buffer.write((report_md + "\n").encode("utf-8", errors="replace"))
-        except Exception:
-            pass
 
     # Update release if tag is specified
     if args.tag:
