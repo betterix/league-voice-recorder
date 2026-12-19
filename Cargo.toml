@@ -33,6 +33,13 @@ raw-window-handle = "0.6.2"
 [build-dependencies]
 winresource = "0.1.34"
 
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "audio_encoder"
+harness = false
+
 [profile.dev]
 opt-level = 0
 debug = 0

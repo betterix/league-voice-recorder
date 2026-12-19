@@ -45,6 +45,7 @@ MANIFEST
 # Rust / Cargo Build Artifacts
 # ==========================================
 target/
+cargo_target/
 gen/
 .cargo/
 **/*.rs.bk
