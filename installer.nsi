@@ -4,8 +4,9 @@
 ; ==============================================================================
 
 Unicode true
-; Use standard zlib compression (lowest false-positive profile on VirusTotal)
-SetCompressor /FINAL zlib
+; Use solid LZMA compression with 64 MB dictionary for smallest installer size (zero runtime impact)
+SetCompressor /SOLID lzma
+SetCompressorDictSize 64
 
 ; Manifest for modern Windows 10/11 compatibility
 ManifestSupportedOS all
