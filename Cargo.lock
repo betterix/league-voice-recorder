@@ -6784,9 +6784,9 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty_mp3"
-version = "1.4.0"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7a243372e214826692ece58645da5ac310cd5f3a0b1d2b3d03ccdb9a2982873"
+checksum = "5ea42b4e565da3fbb1ea74dc094e86e48d3a8f52c2ea5f41f0c97bb15f1b4562"
 
 [[package]]
 name = "ryu"
