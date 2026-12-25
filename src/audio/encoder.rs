@@ -94,6 +94,11 @@ impl AudioFinalizer {
             out_file.write_all(&packet)?;
         }
 
+        if let Some(tag_frame) = encoder.lame_tag_frame() {
+            out_file.seek(SeekFrom::Start(0))?;
+            out_file.write_all(tag_frame)?;
+        }
+
         out_file.flush()?;
         Ok(())
     }
@@ -249,6 +254,17 @@ impl AudioFinalizer {
                         break;
                     }
                     if let Err(e) = out_file.write_all(&packet) {
+                        encode_err = Some(e);
+                        return;
+                    }
+                }
+
+                if let Some(tag_frame) = encoder.lame_tag_frame() {
+                    if let Err(e) = out_file
+                        .flush()
+                        .and_then(|()| out_file.seek(SeekFrom::Start(0)))
+                        .and_then(|_| out_file.write_all(tag_frame))
+                    {
                         encode_err = Some(e);
                         return;
                     }
