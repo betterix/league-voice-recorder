@@ -150,6 +150,7 @@ pub struct MainWindowView {
 
     // Health & Status
     pub health: SystemHealthDto,
+    pub health_loaded: bool,
     pub is_recording: bool,
     pub is_replay_sync: bool,
     pub rec_status: String,
@@ -543,6 +544,7 @@ impl MainWindowView {
             active_tab: ActiveTab::Log,
             focus_handle,
             health: SystemHealthDto::default(),
+            health_loaded: false,
             is_recording: false,
             is_replay_sync: false,
             rec_status: "IDLE".to_string(),
@@ -679,6 +681,7 @@ impl MainWindowView {
                     }
                 }
                 view.health = health;
+                view.health_loaded = true;
                 view.cloud_role = role.clone();
                 view.remote_cache = cached_remote;
                 view.recordings = app_backend::merge_recordings(local_recs, &view.remote_cache, &view.active_patch);
@@ -1652,7 +1655,13 @@ impl MainWindowView {
                                     .items_center()
                                     .gap(px(8.0))
                                     .child(div().text_size(px(11.5)).text_color(t.text_muted).child(tr("settings.replay_api_title")))
-                                    .child(if self.health.replay_api_enabled {
+                                    .child(if !self.health_loaded {
+                                        Tag::secondary()
+                                            .small()
+                                            .rounded(px(999.0))
+                                            .px(px(10.0))
+                                            .child("Checking...")
+                                    } else if self.health.replay_api_enabled {
                                         Tag::custom(
                                             rgb(0x22C55E).into(),
                                             rgb(0x03150B).into(),
@@ -1672,7 +1681,7 @@ impl MainWindowView {
                                             .child("● Disabled")
                                     }),
                             )
-                            .when(!self.health.replay_api_enabled, |d| {
+                            .when(self.health_loaded && !self.health.replay_api_enabled, |d| {
                                 d.child(
                                     Self::ui_btn(
                                         "btn-fix-replay-api",
@@ -1693,7 +1702,7 @@ impl MainWindowView {
                                 )
                             }),
                     )
-                    .when(!self.health.replay_api_enabled, |d| {
+                    .when(self.health_loaded && !self.health.replay_api_enabled, |d| {
                         d.child(
                             Alert::warning(
                                 "alert-replay-api-disabled",
