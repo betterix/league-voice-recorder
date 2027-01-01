@@ -24,6 +24,9 @@ use crate::ui::overlay_window::HudOverlayView;
 use crate::ui::toast_window::TrayToastView;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(feature = "hotpath")]
+    let _hotpath_guard = hotpath::HotpathGuardBuilder::new("league-voice-recorder").build();
+
     if !app_backend::check_single_instance_or_focus() {
         return Ok(());
     }

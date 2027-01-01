@@ -29,6 +29,12 @@ tray-icon = "0.29.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "ico"] }
 rfd = "0.18.0"
 raw-window-handle = "0.6.2"
+hotpath = { version = "0.34.1", optional = true }
+
+[features]
+hotpath = ["dep:hotpath", "hotpath/hotpath"]
+hotpath-mcp = ["hotpath", "hotpath/hotpath-mcp"]
+hotpath-alloc = ["hotpath", "hotpath/hotpath-alloc"]
 
 [build-dependencies]
 winresource = "0.1.34"

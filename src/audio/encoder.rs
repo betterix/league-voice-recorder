@@ -106,6 +106,7 @@ impl AudioFinalizer {
     /// Streams and mixes two raw PCM audio files from disk using a pipelined reader/mixer
     /// thread and a single continuous `Mp3Encoder` stream with buffered I/O (zero concatenated
     /// stream headers, 100% seek-safe for Rodio/Symphonia, and bounded RAM).
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn finalize_from_files(
         discord_path: &Path,
         mic_path: &Path,
