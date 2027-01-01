@@ -739,7 +739,7 @@ impl MainWindowView {
                 } else if is_animating {
                     16
                 } else {
-                    50
+                    100
                 };
                 cx.background_executor().timer(Duration::from_millis(sleep_ms)).await;
                 tick_count = tick_count.wrapping_add(1);
@@ -859,21 +859,24 @@ impl MainWindowView {
 
                     // 60 FPS Live VU meters (both preview when idle and live during recording/replay)
                     let (mic, app) = view.state.audio_levels.lock().map(|l| *l).unwrap_or((0.0, 0.0));
-                    let target_app = scale_vu(app);
-                    let target_mic = scale_vu(mic);
+                    let raw_app = scale_vu(app);
+                    let raw_mic = scale_vu(mic);
+                    // Noise gate tiny static floor (< 0.008) so idle mics settle to 0.0 and UI hits 0% idle CPU
+                    let target_app = if raw_app < 0.008 { 0.0 } else { raw_app };
+                    let target_mic = if raw_mic < 0.008 { 0.0 } else { raw_mic };
                     let next_app = if target_app > view.smooth_app {
                         view.smooth_app * 0.55 + target_app * 0.45
                     } else {
-                        let decayed = view.smooth_app * 0.91;
-                        if decayed < 0.0015 { 0.0 } else { decayed }
+                        let decayed = view.smooth_app * 0.90;
+                        if decayed < 0.004 { 0.0 } else { decayed }
                     };
                     let next_mic = if target_mic > view.smooth_mic {
                         view.smooth_mic * 0.55 + target_mic * 0.45
                     } else {
-                        let decayed = view.smooth_mic * 0.91;
-                        if decayed < 0.0015 { 0.0 } else { decayed }
+                        let decayed = view.smooth_mic * 0.90;
+                        if decayed < 0.004 { 0.0 } else { decayed }
                     };
-                    if (next_app - view.smooth_app).abs() > 0.001 || (next_mic - view.smooth_mic).abs() > 0.001 {
+                    if (next_app - view.smooth_app).abs() > 0.002 || (next_mic - view.smooth_mic).abs() > 0.002 {
                         view.smooth_app = next_app;
                         view.smooth_mic = next_mic;
                         changed = true;
@@ -886,14 +889,14 @@ impl MainWindowView {
                     }
 
                     // Debug telemetry every ~1s when panel visible
-                    let mod_div = if is_animating { 60 } else { 20 };
+                    let mod_div = if is_animating { 60 } else { 10 };
                     if !tray_hidden && view.debug_panel_visible && view.active_tab == ActiveTab::Log && tick_count % mod_div == 0 {
                         view.telemetry = app_backend::get_telemetry_sync(&view.state);
                         changed = true;
                     }
 
                     // Health check every ~5s (skipped while minimized to tray, immediate on restore)
-                    let health_div = if is_animating { 300 } else { 100 };
+                    let health_div = if is_animating { 300 } else { 50 };
                     if !tray_hidden && (restored_from_tray || tick_count % health_div == 0) {
                         let tokio_h = view.tokio_handle.clone();
                         let weak = cx.entity().downgrade();

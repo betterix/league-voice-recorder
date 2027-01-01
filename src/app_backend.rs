@@ -327,7 +327,9 @@ impl AppState {
         let stop_preview_loop = self.shutdown_signal.clone();
         self.tokio_handle.spawn(async move {
             while !stop_preview_loop.load(Ordering::Relaxed) {
-                if !DORMANT_PREWARM.load(Ordering::Relaxed) && !rec_active_clone.load(Ordering::Relaxed) {
+                let tray_hidden = TRAY_MINIMIZED_FLAG.load(Ordering::Relaxed);
+                let rec_active = rec_active_clone.load(Ordering::Relaxed);
+                if !tray_hidden && !DORMANT_PREWARM.load(Ordering::Relaxed) && !rec_active {
                     let peaks = if let Ok(cap) = prev_cap_clone.lock() {
                         cap.get_peaks()
                     } else {
@@ -337,7 +339,8 @@ impl AppState {
                         *lk = peaks;
                     }
                 }
-                tokio::time::sleep(tokio::time::Duration::from_millis(16)).await;
+                let sleep_ms = if tray_hidden || rec_active { 250 } else { 33 };
+                tokio::time::sleep(tokio::time::Duration::from_millis(sleep_ms)).await;
             }
         });
 
