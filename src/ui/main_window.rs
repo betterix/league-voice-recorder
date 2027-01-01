@@ -3,15 +3,25 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::slider::{SliderEvent, SliderState, SliderValue};
+use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::clipboard::Clipboard;
+use gpui_kit::component::dialog::DialogButtonProps;
+use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
+use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::slider::Slider;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{IndexPath, Sizable, Theme, ThemeMode};
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{IndexPath, Sizable, Theme, ThemeMode, WindowExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -34,6 +44,101 @@ pub enum ActiveTab {
     Log,
     Recordings,
     Settings,
+}
+
+#[derive(Clone)]
+pub struct MicSelectItem {
+    pub label: SharedString,
+    pub scroll_px: Arc<std::sync::atomic::AtomicU32>,
+}
+
+impl SelectItem for MicSelectItem {
+    type Value = SharedString;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn display_title(&self) -> Option<AnyElement> {
+        let offset = f32::from_bits(self.scroll_px.load(Ordering::Relaxed));
+        Some(
+            div()
+                .w_full()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .ml(px(-offset))
+                        .whitespace_nowrap()
+                        .child(self.label.clone()),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.label
+    }
+}
+
+fn apply_hextech_gpui_theme(t: HextechTheme, cx: &mut App) {
+    let gpui_theme = Theme::global_mut(cx);
+    let gold: Hsla = if t.is_dark { rgb(0xC89B3C).into() } else { rgb(0x9E7324).into() };
+    let elevated: Hsla = if t.is_dark { rgb(0x1E293B).into() } else { rgb(0xFFFFFF).into() };
+    let tab_track: Hsla = t.bg_card;
+    let tab_selected: Hsla = t.bg_card_inner;
+    let input_bg: Hsla = if t.is_dark { rgb(0x162238).into() } else { rgb(0xFFFFFF).into() };
+    let dark_ink: Hsla = rgb(0x051018).into();
+
+    gpui_theme.colors.foreground = t.text_main;
+    gpui_theme.colors.muted = t.bg_card_inner;
+    gpui_theme.colors.muted_foreground = t.text_muted;
+    gpui_theme.colors.accent = t.bg_hover;
+    gpui_theme.colors.accent_foreground = t.text_main;
+    gpui_theme.colors.popover = t.bg_card;
+    gpui_theme.colors.popover_foreground = t.text_main;
+    gpui_theme.colors.input = t.border;
+    gpui_theme.colors.ring = t.teal_accent;
+
+    gpui_theme.colors.primary = t.teal_btn;
+    gpui_theme.colors.primary_hover = t.teal_hover;
+    gpui_theme.colors.primary_active = t.teal_hover;
+    gpui_theme.colors.primary_foreground = rgb(0xFFFFFF).into();
+    gpui_theme.colors.button_primary = t.teal_btn;
+    gpui_theme.colors.button_primary_hover = t.teal_hover;
+    gpui_theme.colors.button_primary_active = t.teal_hover;
+    gpui_theme.colors.button_primary_foreground = rgb(0xFFFFFF).into();
+    gpui_theme.colors.secondary = elevated;
+    gpui_theme.colors.secondary_hover = t.bg_hover;
+    gpui_theme.colors.secondary_active = t.bg_hover;
+    gpui_theme.colors.secondary_foreground = t.text_main;
+
+    gpui_theme.colors.success = rgb(0x10B981).into();
+    gpui_theme.colors.success_foreground = dark_ink;
+    gpui_theme.colors.warning = rgb(0xF59E0B).into();
+    gpui_theme.colors.warning_foreground = dark_ink;
+    gpui_theme.colors.info = rgb(0x38BDF8).into();
+    gpui_theme.colors.info_foreground = dark_ink;
+    gpui_theme.colors.danger = rgb(0xEF4444).into();
+    gpui_theme.colors.danger_foreground = rgb(0xFFFFFF).into();
+
+    gpui_theme.colors.background = input_bg;
+    gpui_theme.colors.border = t.border;
+    gpui_theme.colors.list = t.bg_card;
+    gpui_theme.colors.list_hover = t.bg_hover;
+    gpui_theme.colors.list_active = elevated;
+    gpui_theme.colors.tab_bar = tab_track;
+    gpui_theme.colors.tab_bar_segmented = tab_track;
+    gpui_theme.colors.tab_active = tab_selected;
+    gpui_theme.colors.tab_active_foreground = gold;
+    gpui_theme.colors.tab_foreground = t.text_muted;
+
+    gpui_theme.tokens.primary = t.teal_btn.into();
+    gpui_theme.tokens.primary_hover = t.teal_hover.into();
+    gpui_theme.tokens.primary_active = t.teal_hover.into();
+    gpui_theme.tokens.background = tab_selected.into();
+    gpui_theme.tokens.tab_bar = tab_track.into();
+    gpui_theme.tokens.tab_bar_segmented = tab_track.into();
+    gpui_theme.tokens.tab_active = tab_selected.into();
 }
 
 pub struct MainWindowView {
@@ -105,9 +210,13 @@ pub struct MainWindowView {
     pub cfg_cloud_key_input: Entity<InputState>,
     pub lang_select: Entity<SelectState<SearchableVec<SharedString>>>,
     pub theme_select: Entity<SelectState<SearchableVec<SharedString>>>,
-    pub mic_select: Entity<SelectState<SearchableVec<SharedString>>>,
+    pub mic_select: Entity<SelectState<SearchableVec<MicSelectItem>>>,
     pub lang_codes: Vec<String>,
     pub mic_devices: Vec<String>,
+    pub mic_hovered: bool,
+    pub mic_marquee_px: f32,
+    pub mic_marquee_pause: u32,
+    pub mic_marquee_shared: Arc<std::sync::atomic::AtomicU32>,
 
     // Modals
     pub edit_modal_open: bool,
@@ -193,6 +302,7 @@ impl MainWindowView {
         );
 
         let theme = HextechTheme::from_dark(is_dark);
+        apply_hextech_gpui_theme(theme, cx);
 
         let replay_volume_slider = cx.new(|_| {
             SliderState::new()
@@ -293,7 +403,14 @@ impl MainWindowView {
         {
             mic_devices.push(cfg.mic_device_name.clone());
         }
-        let mic_labels: Vec<SharedString> = mic_devices.iter().map(|m| SharedString::from(m.clone())).collect();
+        let mic_marquee_shared = Arc::new(std::sync::atomic::AtomicU32::new(0.0_f32.to_bits()));
+        let mic_items: Vec<MicSelectItem> = mic_devices
+            .iter()
+            .map(|m| MicSelectItem {
+                label: SharedString::from(m.clone()),
+                scroll_px: mic_marquee_shared.clone(),
+            })
+            .collect();
         let mic_idx = if cfg.mic_device_name == "default" || cfg.mic_device_name.is_empty() {
             0
         } else {
@@ -307,7 +424,7 @@ impl MainWindowView {
         let cached_patch = startup_cache.active_patch;
         let mic_select = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(mic_labels),
+                SearchableVec::new(mic_items),
                 Some(IndexPath::default().row(mic_idx)),
                 window,
                 cx,
@@ -385,7 +502,7 @@ impl MainWindowView {
         })
         .detach();
 
-        cx.subscribe_in(&mic_select, window, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
+        cx.subscribe_in(&mic_select, window, |this, _, ev: &SelectEvent<SearchableVec<MicSelectItem>>, _, cx| {
             if let SelectEvent::Confirm(Some(val)) = ev {
                 let mic_name = if val.as_ref() == "Default Microphone" {
                     "default".to_string()
@@ -480,6 +597,10 @@ impl MainWindowView {
             mic_select,
             lang_codes,
             mic_devices,
+            mic_hovered: false,
+            mic_marquee_px: 0.0,
+            mic_marquee_pause: 0,
+            mic_marquee_shared,
             edit_modal_open: false,
             edit_filename: String::new(),
             edit_game_id: String::new(),
@@ -531,14 +652,21 @@ impl MainWindowView {
                 all_mics.extend(mics.iter().cloned());
                 if all_mics != view.mic_devices {
                     view.mic_devices = all_mics;
-                    let labels: Vec<SharedString> = view.mic_devices.iter().map(|m| SharedString::from(m.clone())).collect();
+                    let items: Vec<MicSelectItem> = view
+                        .mic_devices
+                        .iter()
+                        .map(|m| MicSelectItem {
+                            label: SharedString::from(m.clone()),
+                            scroll_px: view.mic_marquee_shared.clone(),
+                        })
+                        .collect();
                     let idx = if view.cfg.mic_device_name == "default" || view.cfg.mic_device_name.is_empty() {
                         0
                     } else {
                         view.mic_devices.iter().position(|m| m == &view.cfg.mic_device_name).unwrap_or(0)
                     };
                     view.mic_select.update(cx, |s, cx| {
-                        s.set_items(SearchableVec::new(labels), window, cx);
+                        s.set_items(SearchableVec::new(items), window, cx);
                         s.set_selected_index(Some(IndexPath::default().row(idx)), window, cx);
                     });
                 }
@@ -595,6 +723,7 @@ impl MainWindowView {
                         v.is_recording
                             || v.is_replay_sync
                             || v.vp_modal_open
+                            || v.mic_hovered
                             || v.smooth_app > 0.001
                             || v.smooth_mic > 0.001
                     })
@@ -676,6 +805,8 @@ impl MainWindowView {
                         || prog.as_ref().map(|p| (p.percentage, p.downloaded, p.status.as_str()))
                             != view.update_progress.as_ref().map(|p| (p.percentage, p.downloaded, p.status.as_str()))
                     {
+                        let should_open_discord_dialog =
+                            auth_pend && !view.discord_auth_pending && !view.discord_auth_dismissed;
                         if view.is_recording && !rec_a {
                             view.refresh_recordings(cx);
                         }
@@ -691,9 +822,67 @@ impl MainWindowView {
                         if !auth_pend {
                             view.discord_auth_dismissed = false;
                         }
+                        if should_open_discord_dialog {
+                            view.discord_auth_dismissed = true;
+                            let st_ok = view.state.clone();
+                            let st_cancel = view.state.clone();
+                            window.open_dialog(cx, move |dialog, _window, _cx| {
+                                let st_ok = st_ok.clone();
+                                let st_cancel = st_cancel.clone();
+                                dialog
+                                    .title("🎙️ Connect Discord Mute Sync?")
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .child("League Voice Recorder can sync your Discord Mute/Deafen state in real time so muted mic audio isn't recorded. Discord will show an authorization popup."),
+                                    )
+                                    .button_props(
+                                        DialogButtonProps::default()
+                                            .ok_text("Allow Discord Sync")
+                                            .cancel_text("Not Now")
+                                            .show_cancel(true),
+                                    )
+                                    .on_ok(move |_, _window, _cx| {
+                                        app_backend::respond_discord_auth(&st_ok, true);
+                                        true
+                                    })
+                                    .on_cancel(move |_, _window, _cx| {
+                                        app_backend::respond_discord_auth(&st_cancel, false);
+                                        true
+                                    })
+                            });
+                        }
                         changed = true;
                     }
                     view.update_progress = prog;
+
+                    // 60 FPS Microphone name hover marquee ("swim" directly inside the Select box)
+                    if view.mic_hovered {
+                        let mic_name = view.active_mic_label(cx);
+                        let char_len = mic_name.chars().count();
+                        let max_scroll = ((char_len as f32) * 7.2 - 140.0).max(0.0);
+                        if char_len > 20 && max_scroll > 4.0 {
+                            if view.mic_marquee_pause > 0 {
+                                view.mic_marquee_pause -= 1;
+                            } else {
+                                view.mic_marquee_px += 0.9;
+                                if view.mic_marquee_px >= max_scroll + 28.0 {
+                                    view.mic_marquee_px = 0.0;
+                                    view.mic_marquee_pause = 28;
+                                }
+                            }
+                            let clamped = view.mic_marquee_px.min(max_scroll);
+                            view.mic_marquee_shared.store(clamped.to_bits(), Ordering::Relaxed);
+                            view.mic_select.update(cx, |_, cx| cx.notify());
+                            changed = true;
+                        }
+                    } else if view.mic_marquee_px != 0.0 || view.mic_marquee_pause != 0 {
+                        view.mic_marquee_px = 0.0;
+                        view.mic_marquee_pause = 0;
+                        view.mic_marquee_shared.store(0.0_f32.to_bits(), Ordering::Relaxed);
+                        view.mic_select.update(cx, |_, cx| cx.notify());
+                        changed = true;
+                    }
 
                     // 60 FPS Live VU meters (both preview when idle and live during recording/replay)
                     let (mic, app) = view.state.audio_levels.lock().map(|l| *l).unwrap_or((0.0, 0.0));
@@ -799,6 +988,7 @@ impl MainWindowView {
             window,
             cx,
         );
+        apply_hextech_gpui_theme(self.theme, cx);
         cx.notify();
     }
 
@@ -842,18 +1032,36 @@ impl MainWindowView {
         .detach();
     }
 
+    pub fn active_mic_label(&self, cx: &App) -> String {
+        if let Some(val) = self.mic_select.read(cx).selected_value() {
+            return val.to_string();
+        }
+        if self.cfg.mic_device_name.is_empty() || self.cfg.mic_device_name == "default" {
+            "Default Microphone".to_string()
+        } else {
+            self.cfg.mic_device_name.clone()
+        }
+    }
+
     pub fn refresh_microphones(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut mics = vec!["Default Microphone".to_string()];
         mics.extend(AudioCaptureManager::get_available_microphones());
         self.mic_devices = mics;
-        let labels: Vec<SharedString> = self.mic_devices.iter().map(|m| SharedString::from(m.clone())).collect();
+        let items: Vec<MicSelectItem> = self
+            .mic_devices
+            .iter()
+            .map(|m| MicSelectItem {
+                label: SharedString::from(m.clone()),
+                scroll_px: self.mic_marquee_shared.clone(),
+            })
+            .collect();
         let idx = if self.cfg.mic_device_name == "default" || self.cfg.mic_device_name.is_empty() {
             0
         } else {
             self.mic_devices.iter().position(|m| m == &self.cfg.mic_device_name).unwrap_or(0)
         };
         self.mic_select.update(cx, |s, cx| {
-            s.set_items(SearchableVec::new(labels), window, cx);
+            s.set_items(SearchableVec::new(items), window, cx);
             s.set_selected_index(Some(IndexPath::default().row(idx)), window, cx);
         });
         cx.notify();
@@ -1049,23 +1257,31 @@ impl MainWindowView {
                     })
                     .child(
                         div()
+                            .id("hdr-discord-status")
                             .flex()
                             .items_center()
                             .gap(px(5.0))
                             .px(px(6.0))
                             .py(px(3.0))
                             .rounded(px(6.0))
+                            .tooltip(|window, cx| {
+                                Tooltip::new("Discord WASAPI & IPC mute-sync status").build(window, cx)
+                            })
                             .child(div().w(px(7.0)).h(px(7.0)).rounded(px(4.0)).bg(discord_dot))
                             .child(div().text_size(px(11.0)).font_weight(FontWeight::BOLD).text_color(t.text_main).child(discord_text)),
                     )
                     .child(
                         div()
+                            .id("hdr-league-status")
                             .flex()
                             .items_center()
                             .gap(px(5.0))
                             .px(px(6.0))
                             .py(px(3.0))
                             .rounded(px(6.0))
+                            .tooltip(|window, cx| {
+                                Tooltip::new("League of Legends client detection status").build(window, cx)
+                            })
                             .child(div().w(px(7.0)).h(px(7.0)).rounded(px(4.0)).bg(league_dot))
                             .child(div().text_size(px(11.0)).font_weight(FontWeight::BOLD).text_color(t.text_main).child(league_text)),
                     )
@@ -1081,6 +1297,9 @@ impl MainWindowView {
                         )
                         .px(px(8.0))
                         .text_size(px(12.0))
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(if is_dark { "Switch to Light Theme" } else { "Switch to Dark Theme" }).build(window, cx)
+                        })
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.toggle_theme(window, cx);
                         })),
@@ -1096,7 +1315,11 @@ impl MainWindowView {
                             true,
                         )
                         .px(px(8.0))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .tooltip(|window, cx| {
+                            Tooltip::new("Re-check Discord, League client, and Replay API status").build(window, cx)
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            window.push_notification(Notification::info("Refreshing system health..."), cx);
                             let tokio = this.tokio_handle.clone();
                             cx.spawn(async move |view, cx| {
                                 let h = tokio
@@ -1244,7 +1467,8 @@ impl MainWindowView {
                                 cx.notify();
                             })),
                     )
-                    .child(
+                    .child({
+                        let mic_tip = self.active_mic_label(cx);
                         div()
                             .w_full()
                             .flex()
@@ -1257,15 +1481,40 @@ impl MainWindowView {
                             .border_1()
                             .border_color(t.border_inner)
                             .child(div().flex_shrink_0().text_size(px(11.0)).text_color(t.text_muted).whitespace_nowrap().child(tr("record.mic_input")))
-                            .child(div().flex_1().min_w_0().child(Select::new(&self.mic_select)))
+                            .child(
+                                div()
+                                    .id("mic-select-hover")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                        this.mic_hovered = *hovered;
+                                        if !*hovered {
+                                            this.mic_marquee_px = 0.0;
+                                            this.mic_marquee_pause = 0;
+                                            this.mic_marquee_shared.store(0.0_f32.to_bits(), Ordering::Relaxed);
+                                            this.mic_select.update(cx, |_, cx| cx.notify());
+                                        } else {
+                                            this.mic_marquee_pause = 14;
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(mic_tip.clone()).build(window, cx)
+                                    })
+                                    .child(Select::new(&self.mic_select)),
+                            )
                             .child(
                                 Self::ui_btn_small("btn-refresh-mics-quick", "🔄", t)
                                     .px(px(6.0))
+                                    .tooltip(|window, cx| {
+                                        Tooltip::new("Refresh available microphones").build(window, cx)
+                                    })
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.refresh_microphones(window, cx);
+                                        window.push_notification(Notification::info("Microphone list refreshed"), cx);
                                     })),
-                            ),
-                    )
+                            )
+                    })
                     .child(
                         div()
                             .flex()
@@ -1409,6 +1658,9 @@ impl MainWindowView {
                                     t,
                                 )
                                 .px(px(8.0))
+                                .tooltip(|window, cx| {
+                                    Tooltip::new("Mute / Unmute replay voice playback (Hotkey: M)").build(window, cx)
+                                })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.toggle_mute(cx);
                                 })),
@@ -1430,17 +1682,25 @@ impl MainWindowView {
                                     .items_center()
                                     .gap(px(8.0))
                                     .child(div().text_size(px(11.5)).text_color(t.text_muted).child(tr("settings.replay_api_title")))
-                                    .child(
-                                        div()
-                                            .px(px(8.0))
-                                            .py(px(2.0))
+                                    .child(if self.health.replay_api_enabled {
+                                        Tag::custom(
+                                            rgb(0x22C55E).into(),
+                                            rgb(0x03150B).into(),
+                                            rgb(0x4ADE80).into(),
+                                        )
+                                        .small()
+                                        .rounded(px(999.0))
+                                        .px(px(10.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .child("● Enabled ✓")
+                                    } else {
+                                        Tag::warning()
+                                            .small()
                                             .rounded(px(999.0))
-                                            .bg(if self.health.replay_api_enabled { rgba(0x10B9811F) } else { rgba(0xF59E0B1F) })
-                                            .text_size(px(11.0))
+                                            .px(px(10.0))
                                             .font_weight(FontWeight::BOLD)
-                                            .text_color(if self.health.replay_api_enabled { t.green_text } else { t.amber_text })
-                                            .child(if self.health.replay_api_enabled { "● Enabled ✓" } else { "● Disabled" }),
-                                    ),
+                                            .child("● Disabled")
+                                    }),
                             )
                             .when(!self.health.replay_api_enabled, |d| {
                                 d.child(
@@ -1454,91 +1714,90 @@ impl MainWindowView {
                                         true,
                                     )
                                     .py(px(2.0))
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         let _ = app_backend::enable_replay_api_sync(&this.state);
                                         this.health.replay_api_enabled = true;
+                                        window.push_notification(Notification::success("Replay API enabled in game.cfg"), cx);
                                         cx.notify();
                                     })),
                                 )
                             }),
                     )
-                    .child(div().text_size(px(11.0)).text_color(t.text_muted).child(tr("replay.hotkey_hint"))),
+                    .when(!self.health.replay_api_enabled, |d| {
+                        d.child(
+                            Alert::warning(
+                                "alert-replay-api-disabled",
+                                "Replay API is disabled in game.cfg — click Enable above for automatic replay sync.",
+                            )
+                            .xsmall(),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .text_size(px(11.0))
+                            .text_color(t.text_muted)
+                            .child(Kbd::label("M"))
+                            .child(tr("replay.hotkey_hint")),
+                    ),
             )
     }
 
     fn render_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = self.theme;
-        let tab_btn = |id: &'static str, label: String, tab: ActiveTab, cx: &mut Context<Self>| {
-            let active = self.active_tab == tab;
-            div()
-                .id(id)
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .py(px(7.0))
-                .px(px(12.0))
-                .rounded(px(6.0))
-                .text_size(px(12.0))
-                .font_weight(FontWeight::BOLD)
-                .cursor_pointer()
-                .when(active, |d| {
-                    d.bg(t.bg_card_inner)
-                        .border_1()
-                        .border_color(t.border_inner)
-                        .text_color(if t.is_dark { rgb(0xC89B3C) } else { rgb(0x9E7324) })
-                })
-                .when(!active, |d| {
-                    d.text_color(t.text_muted)
-                        .hover(|s| s.text_color(t.text_main).bg(rgba(0xFFFFFF08)))
-                })
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.active_tab != tab {
-                        this.active_tab = tab;
-                        this.has_switched_tab = true;
-                        this.tab_switch_at = std::time::Instant::now();
-                        this.spawn_animation_burst(360, cx);
-                        if tab == ActiveTab::Log && this.autoscroll {
-                            this.pending_log_scroll = true;
-                            this.log_scroll_handle.scroll_to_bottom();
-                        }
-                        if tab == ActiveTab::Recordings {
-                            let tokio = this.tokio_handle.clone();
-                            cx.spawn(async move |view, cx| {
-                                let local = tokio
-                                    .spawn(async move {
-                                        app_backend::blocking(app_backend::get_local_recordings_sync)
-                                            .await
-                                            .unwrap_or_default()
-                                    })
-                                    .await
-                                    .unwrap_or_default();
-                                let _ = view.update(cx, |v, cx| {
-                                    v.recordings = app_backend::merge_recordings(local, &v.remote_cache, &v.active_patch);
-                                    cx.notify();
-                                });
-                            })
-                            .detach();
-                        }
-                        cx.notify();
-                    }
-                }))
+        let selected_idx = match self.active_tab {
+            ActiveTab::Log => 0,
+            ActiveTab::Recordings => 1,
+            ActiveTab::Settings => 2,
         };
 
-        div()
+        let t = self.theme;
+        TabBar::new("main-tabs")
+            .segmented()
             .w_full()
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .p(px(3.0))
-            .rounded(px(8.0))
-            .bg(t.bg_card)
             .border_1()
             .border_color(t.border)
-            .child(tab_btn("tab-log", tr("tabs.log"), ActiveTab::Log, cx))
-            .child(tab_btn("tab-recordings", tr("tabs.recordings"), ActiveTab::Recordings, cx))
-            .child(tab_btn("tab-settings", tr("tabs.settings"), ActiveTab::Settings, cx))
+            .selected_index(selected_idx)
+            .on_click(cx.listener(|this, idx: &usize, _, cx| {
+                let tab = match *idx {
+                    1 => ActiveTab::Recordings,
+                    2 => ActiveTab::Settings,
+                    _ => ActiveTab::Log,
+                };
+                if this.active_tab != tab {
+                    this.active_tab = tab;
+                    this.has_switched_tab = true;
+                    this.tab_switch_at = std::time::Instant::now();
+                    this.spawn_animation_burst(360, cx);
+                    if tab == ActiveTab::Log && this.autoscroll {
+                        this.pending_log_scroll = true;
+                        this.log_scroll_handle.scroll_to_bottom();
+                    }
+                    if tab == ActiveTab::Recordings {
+                        let tokio = this.tokio_handle.clone();
+                        cx.spawn(async move |view, cx| {
+                            let local = tokio
+                                .spawn(async move {
+                                    app_backend::blocking(app_backend::get_local_recordings_sync)
+                                        .await
+                                        .unwrap_or_default()
+                                })
+                                .await
+                                .unwrap_or_default();
+                            let _ = view.update(cx, |v, cx| {
+                                v.recordings = app_backend::merge_recordings(local, &v.remote_cache, &v.active_patch);
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    }
+                    cx.notify();
+                }
+            }))
+            .child(Tab::new().flex_1().label(tr("tabs.log")))
+            .child(Tab::new().flex_1().label(tr("tabs.recordings")))
+            .child(Tab::new().flex_1().label(tr("tabs.settings")))
     }
 
     fn render_log_tab(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1727,10 +1986,12 @@ impl MainWindowView {
                             .items_center()
                             .gap(px(8.0))
                             .child(
-                                Self::ui_btn_small("btn-copy-log", tr("log.copy"), t)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(this.logs.join("\n")));
-                                    })),
+                                Clipboard::new("btn-copy-log")
+                                    .label(tr("log.copy"))
+                                    .value(self.logs.join("\n"))
+                                    .on_copied(|_, window, cx| {
+                                        window.push_notification(Notification::success("Log copied to clipboard"), cx);
+                                    }),
                             )
                             .child(
                                 Self::ui_btn_small("btn-clear-log", tr("log.clear"), t)
@@ -1796,7 +2057,7 @@ impl MainWindowView {
                                         rgb(0xFFFFFF).into(),
                                         true,
                                     )
-                                    .when(busy, |b| b.opacity(0.65))
+                                    .when(busy, |b| b.opacity(0.65).child(Spinner::new().xsmall()))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if this.is_downloading_all {
                                             return;
@@ -1827,7 +2088,7 @@ impl MainWindowView {
                                         rgb(0xFFFFFF).into(),
                                         true,
                                     )
-                                    .when(busy, |b| b.opacity(0.65))
+                                    .when(busy, |b| b.opacity(0.65).child(Spinner::new().xsmall()))
                                     .on_click(cx.listener(|this, _, _, cx| this.sync_remote(cx))),
                                 )
                             })
@@ -1861,20 +2122,17 @@ impl MainWindowView {
                     .gap(px(6.0))
                     .when(self.recordings.is_empty(), |d| {
                         d.child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .py(px(40.0))
-                                .text_size(px(13.0))
-                                .text_color(t.text_muted)
-                                .child(tr("recordings.empty")),
+                            Empty::new().header(
+                                EmptyHeader::new()
+                                    .title(EmptyTitle::new().child(tr("recordings.empty")))
+                                    .description(EmptyDescription::new().child("Start a League match with recording enabled to capture your first scrim.")),
+                            ),
                         )
                     })
                     .children(self.recordings.iter().enumerate().map(|(idx, rec)| {
                         let fname = rec.filename.clone();
                         let gid = rec.game_id.clone();
+                        let gid_copy = rec.game_id.clone();
                         let is_synced = rec.cloud_status == "synced";
 
                         div()
@@ -1904,69 +2162,33 @@ impl MainWindowView {
                                                     .text_color(if rec.is_local { t.text_main } else { t.cyan_text })
                                                     .child(format!("{} {}", if rec.is_local { "🎵" } else { "☁️" }, rec.filename)),
                                             )
+                                            .child(
+                                                Clipboard::new(("rec-copy-gid", idx))
+                                                    .value(gid_copy)
+                                                    .on_copied(|_, window, cx| {
+                                                        window.push_notification(Notification::info("Game ID copied"), cx);
+                                                    }),
+                                            )
                                             .when(!is_synced, |d| {
                                                 d.child(
-                                                    div()
-                                                        .px(px(6.0))
-                                                        .py(px(1.0))
-                                                        .rounded(px(4.0))
-                                                        .bg(rgba(0x38BDF81F))
-                                                        .border_1()
-                                                        .border_color(rgba(0x38BDF84D))
-                                                        .text_size(px(11.0))
-                                                        .font_weight(FontWeight::BOLD)
-                                                        .text_color(t.cyan_text)
-                                                        .child(if rec.is_local { "[Local]" } else { "[Remote]" }),
+                                                    Tag::info()
+                                                        .small()
+                                                        .outline()
+                                                        .child(if rec.is_local { "Local" } else { "Remote" }),
                                                 )
                                             })
                                             .when(rec.is_local && is_synced, |d| {
-                                                d.child(
-                                                    div()
-                                                        .px(px(6.0))
-                                                        .py(px(1.0))
-                                                        .rounded(px(4.0))
-                                                        .bg(rgba(0x10B9811F))
-                                                        .border_1()
-                                                        .border_color(rgba(0x10B9814D))
-                                                        .text_size(px(11.0))
-                                                        .font_weight(FontWeight::BOLD)
-                                                        .text_color(t.green_text)
-                                                        .child("[Synced]"),
-                                                )
+                                                d.child(Tag::success().small().outline().child("Synced"))
                                             })
                                             .when(!rec.team_tag.is_empty(), |d| {
-                                                d.child(
-                                                    div()
-                                                        .px(px(6.0))
-                                                        .py(px(1.0))
-                                                        .rounded(px(4.0))
-                                                        .bg(rgba(0x38BDF81F))
-                                                        .border_1()
-                                                        .border_color(rgba(0x38BDF84D))
-                                                        .text_size(px(11.0))
-                                                        .font_weight(FontWeight::BOLD)
-                                                        .text_color(t.cyan_text)
-                                                        .child(format!("• vs {}", rec.team_tag)),
-                                                )
+                                                d.child(Tag::info().small().child(format!("vs {}", rec.team_tag)))
                                             })
                                             .when(!rec.game_patch.is_empty(), |d| {
-                                                d.child(
-                                                    div()
-                                                        .px(px(6.0))
-                                                        .py(px(1.0))
-                                                        .rounded(px(4.0))
-                                                        .bg(if rec.is_outdated { rgba(0xEF444433) } else { rgba(0x10B9811F) })
-                                                        .border_1()
-                                                        .border_color(if rec.is_outdated { rgb(0xEF4444).into() } else { rgba(0x10B9814D) })
-                                                        .text_size(px(11.0))
-                                                        .font_weight(FontWeight::BOLD)
-                                                        .text_color(if rec.is_outdated { t.red_text } else { t.green_text })
-                                                        .child(if rec.is_outdated {
-                                                            format!("⚠️ Patch {} (Outdated)", rec.game_patch)
-                                                        } else {
-                                                            format!("Patch {}", rec.game_patch)
-                                                        }),
-                                                )
+                                                d.child(if rec.is_outdated {
+                                                    Tag::danger().small().child(format!("⚠️ Patch {} (Outdated)", rec.game_patch))
+                                                } else {
+                                                    Tag::success().small().outline().child(format!("Patch {}", rec.game_patch))
+                                                })
                                             }),
                                     )
                                     .child(div().text_size(px(11.0)).text_color(t.text_muted).child(rec.meta_line.clone())),
@@ -2224,8 +2446,9 @@ impl MainWindowView {
                                     rgb(0xFFFFFF).into(),
                                     true,
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     this.save_settings_from_inputs(cx);
+                                    window.push_notification(Notification::success("Settings saved"), cx);
                                     cx.notify();
                                 })),
                             )
@@ -2240,7 +2463,28 @@ impl MainWindowView {
                 vec![
                     row(tr("settings.language"), div().w(px(240.0)).child(Select::new(&self.lang_select)).into_any_element()).into_any_element(),
                     row(tr("settings.theme"), div().w(px(240.0)).child(Select::new(&self.theme_select)).into_any_element()).into_any_element(),
-                    row(tr("settings.mic_device"), div().flex_1().child(Select::new(&self.mic_select)).into_any_element()).into_any_element(),
+                    row(tr("settings.mic_device"), {
+                        let mic_tip = self.active_mic_label(cx);
+                        div()
+                            .id("settings-mic-select-hover")
+                            .flex_1()
+                            .min_w_0()
+                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                this.mic_hovered = *hovered;
+                                if !*hovered {
+                                    this.mic_marquee_px = 0.0;
+                                    this.mic_marquee_pause = 0;
+                                    this.mic_marquee_shared.store(0.0_f32.to_bits(), Ordering::Relaxed);
+                                    this.mic_select.update(cx, |_, cx| cx.notify());
+                                } else {
+                                    this.mic_marquee_pause = 14;
+                                }
+                                cx.notify();
+                            }))
+                            .tooltip(move |window, cx| Tooltip::new(mic_tip.clone()).build(window, cx))
+                            .child(Select::new(&self.mic_select))
+                            .into_any_element()
+                    }).into_any_element(),
                 ],
             ))
             // Card 3: Match Automation
@@ -2674,61 +2918,7 @@ impl MainWindowView {
             );
         }
 
-        // 2. Discord Auth Modal
-        if self.discord_auth_pending && !self.discord_auth_dismissed {
-            out.push(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(rgba(0x000000B0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .w(px(440.0))
-                            .p(px(18.0))
-                            .rounded(px(12.0))
-                            .bg(t.bg_card)
-                            .border_1()
-                            .border_color(t.indigo_btn)
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.0))
-                            .child(div().text_size(px(16.0)).font_weight(FontWeight::BOLD).text_color(t.text_main).child("🎙️ Connect Discord Mute Sync?"))
-                            .child(div().text_size(px(12.5)).text_color(t.text_muted).child("League Voice Recorder can sync your Discord Mute/Deafen state in real time so muted mic audio isn't recorded. Discord will show an authorization popup."))
-                            .child(
-                                div()
-                                    .flex()
-                                    .justify_end()
-                                    .gap(px(8.0))
-                                    .child(
-                                        Button::new("discord-auth-later")
-                                            .small()
-                                            .custom(Self::custom_btn(t.bg_card_inner, t.bg_hover, t.border, t.text_main, cx))
-                                            .label("Not Now")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.discord_auth_dismissed = true;
-                                                app_backend::respond_discord_auth(&this.state, false);
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("discord-auth-allow")
-                                            .small()
-                                            .custom(Self::custom_btn(t.indigo_btn, t.indigo_hover, t.indigo_btn, rgb(0xFFFFFF).into(), cx))
-                                            .label("Allow Discord Sync")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.discord_auth_dismissed = true;
-                                                app_backend::respond_discord_auth(&this.state, true);
-                                                cx.notify();
-                                            })),
-                                    ),
-                            ),
-                    )
-                    .into_any_element(),
-            );
-        }
+        // 2. Discord Auth Dialog is opened natively via window.open_dialog() in start_background_loops
 
         // 3. Voice Player Modal
         if self.vp_modal_open {
