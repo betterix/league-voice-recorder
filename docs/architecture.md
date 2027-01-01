@@ -8,8 +8,8 @@ The **League Voice Recorder & Replay Synchronizer** is engineered in native **Ru
 
 ```mermaid
 flowchart TD
-    subgraph UI_Layer ["Desktop UI Layer (gpui-kit + gpui-fast Direct3D 11)"]
-        GUI["Custom Dark-Mode Frontend (HTML5 / CSS / Vanilla JS)"]
+    subgraph UI_Layer ["Desktop UI Layer (gpui-kit 1.2 + gpui-fast Direct3D 11)"]
+        GUI["Native Hextech Dark/Light UI (src/ui/main_window.rs)"]
         RecBtn["🔴 Start/Stop Recording Watcher"]
         RepBtn["▶ Start/Stop Replay Auto-Sync"]
         HealthRibbon["System Diagnostics Ribbon"]
@@ -115,9 +115,9 @@ flowchart TD
 | Layer | Technology | Purpose |
 |---|---|---|
 | **Language** | Rust 2024 (x86_64-pc-windows-gnu) | Core system engine, zero-cost memory safety |
-| **Framework** | gpui-kit + gpui-fast | Native GPU-accelerated Rust UI framework |
+| **Framework** | gpui-kit 1.2 + gpui-fast 0.1.25 | Native GPU-accelerated Rust UI framework & components |
 | **GUI Runtime** | Direct3D 11 (`fxc.exe` HLSL) | Native Windows hardware-accelerated rendering |
-| **Audio Capture** | CPAL 0.18 + WASAPI | Native Windows Process Loopback & Microphones |
+| **Audio Capture** | CPAL 0.18 + WASAPI 0.29 | Native Windows Process Loopback & Microphones |
 | **Audio Encoding** | `rusty_mp3` | Zero-dependency pure Rust MP3 encoding |
 | **Replay Playback** | Rodio 0.23 | Native in-process audio decode & timeline sync |
 | **Process Inspection** | `sysinfo` 0.33 | High-speed PID and cmdline `.rofl` inspection |

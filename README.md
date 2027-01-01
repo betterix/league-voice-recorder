@@ -60,8 +60,8 @@ Detailed architectural and operational documentation is available in the [`docs/
 
 **Requirements:**
 - Windows 10 or 11 (64-bit)
-- [Rust](https://rustup.rs/) (1.78+)
-- [Node.js](https://nodejs.org/) (v18+)
+- [Rust](https://rustup.rs/) (Rust 2024 Edition, 1.88+)
+- Windows 10/11 SDK (`fxc.exe` for release HLSL shader compilation)
 - [NSIS](https://nsis.sourceforge.io/) (optional, for building the Windows installer)
 
 ```bash

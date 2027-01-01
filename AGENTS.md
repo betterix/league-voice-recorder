@@ -13,7 +13,7 @@ This project solves two primary problems:
 2. **Automated Replay Audio Synchronization (`src/replay/`)**: When the user opens any `.rofl` replay in the League client, it detects the running replay, parses the Game ID from the file name, locates the matching `<GameID>.mp3`, and plays the audio via the embedded Rodio audio engine while continuously synchronizing playback time and playback speed (0.5x, 1x, 2x, 4x, etc.) with the League replay playback API.
 
 The project provides:
-- A modern GPU-accelerated desktop GUI built with **gpui-kit** (`gpui-fast` Direct3D 11 + `fxc.exe` pre-compiled HLSL shaders) in pure Rust with zero WebView2/Node.js overhead.
+- A modern GPU-accelerated desktop GUI built with **gpui-kit 1.2** (`gpui-fast` Direct3D 11 + `fxc.exe` pre-compiled HLSL shaders) in pure Rust with zero WebView2/Node.js overhead, using native `gpui-kit` components (`Dialog`, `TabBar`, `Notification`, `Tooltip`, `Alert`, `Tag`, `Spinner`, `Empty`, `Clipboard`, `Kbd`) and a 60 FPS hover-marquee microphone selector (`MicSelectItem`).
 - An in-game floating HUD overlay (`src/ui/overlay_window.rs`) supporting selective Win32 click-through transparency (`WS_EX_TRANSPARENT`), native window dragging, and dual GradeX visualization modes.
 - System tray minimization with native Windows alerts (`MessageBeep`, balloon notifications).
 
@@ -145,7 +145,7 @@ league-voice-recorder/
   - **Scrubbing & Drift Compensation**: Re-syncs on scrubs or drift (>0.8s) with cooldown guards to avoid seek storms.
   - **Replay Volume & Mute**: Allows live volume adjustment and toggling mute with smooth needle tracking.
 
-### 3.3 In-Game Floating Overlay (`src/overlay/`, `ui/overlay.html`)
+### 3.3 In-Game Floating Overlay (`src/overlay/`, `src/ui/overlay_window.rs`)
 - **Hardware-Accelerated Dual Mode**:
   - **Recorder HUD Mode**: Pulsing REC pill, match timer, dual-channel audio visualizers using 24-step GradeX harmonic modulation.
   - **Replay HUD Mode**: Needle waveform canvas tracking playback progress, interactive volume slider, and playback status pill.
