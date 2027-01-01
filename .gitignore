@@ -93,9 +93,3 @@ agents/
 serena/
 .agents/
 .serena/
-
-# ==========================================
-# Local Simulator & Profiling Scripts
-# ==========================================
-scripts/league_api_simulator.py
-scripts/run_sim_profile.py
