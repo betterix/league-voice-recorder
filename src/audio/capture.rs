@@ -498,6 +498,7 @@ impl AudioCaptureManager {
             let handle = std::thread::Builder::new()
                 .name("DiscordProcessLoopback".to_string())
                 .spawn(move || {
+                    #[allow(deprecated)]
                     let _ = wasapi::initialize_mta();
 
                     let desired_format = wasapi::WaveFormat::new(
@@ -509,7 +510,7 @@ impl AudioCaptureManager {
                         None,
                     );
 
-                    let mut audio_client = match wasapi::AudioClient::new_application_loopback_client(discord_pid, true) {
+                    let mut audio_client = match wasapi::AudioClient::new_application_loopback_client(discord_pid, true).join() {
                         Ok(c) => c,
                         Err(e) => {
                             warn!("Failed to create application loopback client for Discord (PID {}): {:?}", discord_pid, e);
@@ -773,6 +774,7 @@ impl AudioCaptureManager {
             let handle = std::thread::Builder::new()
                 .name("DiscordPreviewLoopback".to_string())
                 .spawn(move || {
+                    #[allow(deprecated)]
                     let _ = wasapi::initialize_mta();
                     let desired_format = wasapi::WaveFormat::new(
                         32,
@@ -782,7 +784,7 @@ impl AudioCaptureManager {
                         2,
                         None,
                     );
-                    let mut audio_client = match wasapi::AudioClient::new_application_loopback_client(discord_pid, true) {
+                    let mut audio_client = match wasapi::AudioClient::new_application_loopback_client(discord_pid, true).join() {
                         Ok(c) => c,
                         Err(_) => return,
                     };
