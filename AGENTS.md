@@ -171,3 +171,25 @@ league-voice-recorder/
 2. **Audio Timing Integrity**: NEVER alter the sample-accurate match alignment formulas in `src/audio/timeline.rs` or `src/record/engine.rs`.
 3. **Zero-RAM Streaming**: Audio capture must always stream directly to disk chunks (`.raw_audio/` or `%LOCALAPPDATA%/Temp/`); never accumulate uncompressed audio buffers in system RAM.
 4. **Git Safety**: Never push or commit without explicit user authorization. Never include secrets in `config.json`.
+
+---
+
+## 5. Live Performance Profiling (`hotpath` & `hotpath-mcp`)
+
+The codebase includes optional **`hotpath 0.34+`** instrumentation gated behind Cargo features (`hotpath`, `hotpath-mcp`, `hotpath-alloc`). Normal `cargo build --release` builds completely compile `hotpath` out (**0 bytes / 0% runtime overhead**).
+
+### How to Profile Live with MCP
+1. **Launch with `hotpath-mcp` enabled** (add `LVR_SIMULATE_GAME=1` when testing with `scripts/league_api_simulator.py` without League running):
+   ```powershell
+   # Dev profiling (fast compile)
+   $env:LVR_SIMULATE_GAME = "1"
+   cargo run --features "hotpath-mcp,hotpath-alloc"
+
+   # Release profiling (production codegen + fat LTO)
+   $env:LVR_SIMULATE_GAME = "1"
+   cargo run --release --features "hotpath-mcp,hotpath-alloc"
+   ```
+2. **MCP Endpoint**: The running process exposes a local Streamable HTTP MCP server on `http://127.0.0.1:6771/mcp` (registered in `~/.gemini/config/mcp_config.json` under `hotpath`).
+3. **Querying Metrics**: AI agents can call `hotpath` MCP tools (`profiler_status`, `functions_timing`, `functions_alloc`, `threads`, `tokio_runtime`) live while the app runs to inspect p50/p95/avg latency, thread CPU/count, RSS, and allocations.
+4. **Instrumented Hot Paths**: 17 functions across audio capture/encoding (`src/audio/capture.rs`, `src/audio/encoder.rs`), LCU/Live API (`src/lcu/live_api.rs`, `src/lcu/lockfile.rs`), replay sync (`src/replay/api.rs`, `src/replay/process.rs`, `src/replay/player.rs`), backend recordings (`src/app_backend.rs`), and 60 FPS GPU UI frames (`src/ui/main_window.rs`, `src/ui/overlay_window.rs`).
+5. **Adding New Probes**: Annotate any function with `#[cfg_attr(feature = "hotpath", hotpath::measure)]` so default builds remain zero-overhead.

@@ -312,27 +312,41 @@ impl LcuCredentials {
     }
 
     /// Fetches the current League patch version: checks LCU first, falls back to Riot Data Dragon, then offline install binary.
+    /// Cached in-process for 5 minutes so startup and watcher restarts never issue duplicate HTTP/disk lookups.
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub async fn fetch_current_patch() -> String {
+        static PATCH_CACHE: std::sync::Mutex<Option<(std::time::Instant, String)>> =
+            std::sync::Mutex::new(None);
+        if let Ok(lk) = PATCH_CACHE.lock() {
+            if let Some((ts, ref cached)) = *lk {
+                if ts.elapsed().as_secs() < 300 && !cached.is_empty() {
+                    return cached.clone();
+                }
+            }
+        }
+
+        let mut resolved = String::new();
         if let Some(creds) = Self::find_active() {
             if let Some(p) = creds.get_game_patch().await {
                 if !p.is_empty() {
-                    return p;
+                    resolved = p;
                 }
             }
         }
 
         // Fallback 1: Data Dragon API
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_millis(1500))
-            .build();
-        if let Ok(cli) = client {
-            if let Ok(resp) = cli.get("https://ddragon.leagueoflegends.com/api/versions.json").send().await {
-                if let Ok(items) = resp.json::<Vec<String>>().await {
-                    if let Some(first) = items.first() {
-                        let formatted = Self::format_patch_version(first);
-                        if !formatted.is_empty() {
-                            return formatted;
+        if resolved.is_empty() {
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_millis(1500))
+                .build();
+            if let Ok(cli) = client {
+                if let Ok(resp) = cli.get("https://ddragon.leagueoflegends.com/api/versions.json").send().await {
+                    if let Ok(items) = resp.json::<Vec<String>>().await {
+                        if let Some(first) = items.first() {
+                            let formatted = Self::format_patch_version(first);
+                            if !formatted.is_empty() {
+                                resolved = formatted;
+                            }
                         }
                     }
                 }
@@ -340,13 +354,21 @@ impl LcuCredentials {
         }
 
         // Fallback 2: Offline League binary version check
-        if let Some(offline_ver) = Self::get_offline_binary_patch() {
-            if !offline_ver.is_empty() {
-                return offline_ver;
+        if resolved.is_empty() {
+            if let Some(offline_ver) = Self::get_offline_binary_patch() {
+                if !offline_ver.is_empty() {
+                    resolved = offline_ver;
+                }
             }
         }
 
-        String::new()
+        if !resolved.is_empty() {
+            if let Ok(mut lk) = PATCH_CACHE.lock() {
+                *lk = Some((std::time::Instant::now(), resolved.clone()));
+            }
+        }
+
+        resolved
     }
 
     fn refresh_cached_processes() -> (bool, bool) {

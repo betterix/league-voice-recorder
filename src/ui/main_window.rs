@@ -7,7 +7,6 @@ use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::clipboard::Clipboard;
-use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::kbd::Kbd;
@@ -509,6 +508,9 @@ impl MainWindowView {
                 } else {
                     val.to_string()
                 };
+                if this.cfg.mic_device_name == mic_name {
+                    return;
+                }
                 this.cfg.mic_device_name = mic_name.clone();
                 let _ = this.cfg.save();
                 if !this.state.rec_active.load(Ordering::Relaxed) {
@@ -805,8 +807,6 @@ impl MainWindowView {
                         || prog.as_ref().map(|p| (p.percentage, p.downloaded, p.status.as_str()))
                             != view.update_progress.as_ref().map(|p| (p.percentage, p.downloaded, p.status.as_str()))
                     {
-                        let should_open_discord_dialog =
-                            auth_pend && !view.discord_auth_pending && !view.discord_auth_dismissed;
                         if view.is_recording && !rec_a {
                             view.refresh_recordings(cx);
                         }
@@ -821,36 +821,6 @@ impl MainWindowView {
                         view.discord_auth_pending = auth_pend;
                         if !auth_pend {
                             view.discord_auth_dismissed = false;
-                        }
-                        if should_open_discord_dialog {
-                            view.discord_auth_dismissed = true;
-                            let st_ok = view.state.clone();
-                            let st_cancel = view.state.clone();
-                            window.open_dialog(cx, move |dialog, _window, _cx| {
-                                let st_ok = st_ok.clone();
-                                let st_cancel = st_cancel.clone();
-                                dialog
-                                    .title("🎙️ Connect Discord Mute Sync?")
-                                    .child(
-                                        div()
-                                            .text_size(px(12.5))
-                                            .child("League Voice Recorder can sync your Discord Mute/Deafen state in real time so muted mic audio isn't recorded. Discord will show an authorization popup."),
-                                    )
-                                    .button_props(
-                                        DialogButtonProps::default()
-                                            .ok_text("Allow Discord Sync")
-                                            .cancel_text("Not Now")
-                                            .show_cancel(true),
-                                    )
-                                    .on_ok(move |_, _window, _cx| {
-                                        app_backend::respond_discord_auth(&st_ok, true);
-                                        true
-                                    })
-                                    .on_cancel(move |_, _window, _cx| {
-                                        app_backend::respond_discord_auth(&st_cancel, false);
-                                        true
-                                    })
-                            });
                         }
                         changed = true;
                     }
@@ -2918,7 +2888,61 @@ impl MainWindowView {
             );
         }
 
-        // 2. Discord Auth Dialog is opened natively via window.open_dialog() in start_background_loops
+        // 2. Discord Auth Modal
+        if self.discord_auth_pending && !self.discord_auth_dismissed {
+            out.push(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(rgba(0x000000B0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w(px(440.0))
+                            .p(px(18.0))
+                            .rounded(px(12.0))
+                            .bg(t.bg_card)
+                            .border_1()
+                            .border_color(t.indigo_btn)
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            .child(div().text_size(px(16.0)).font_weight(FontWeight::BOLD).text_color(t.text_main).child("🎙️ Connect Discord Mute Sync?"))
+                            .child(div().text_size(px(12.5)).text_color(t.text_muted).child("League Voice Recorder can sync your Discord Mute/Deafen state in real time so muted mic audio isn't recorded. Discord will show an authorization popup."))
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_end()
+                                    .gap(px(8.0))
+                                    .child(
+                                        Button::new("discord-auth-later")
+                                            .small()
+                                            .custom(Self::custom_btn(t.bg_card_inner, t.bg_hover, t.border, t.text_main, cx))
+                                            .label("Not Now")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.discord_auth_dismissed = true;
+                                                app_backend::respond_discord_auth(&this.state, false);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("discord-auth-allow")
+                                            .small()
+                                            .custom(Self::custom_btn(t.indigo_btn, t.indigo_hover, t.indigo_btn, rgb(0xFFFFFF).into(), cx))
+                                            .label("Allow Discord Sync")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.discord_auth_dismissed = true;
+                                                app_backend::respond_discord_auth(&this.state, true);
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
 
         // 3. Voice Player Modal
         if self.vp_modal_open {
