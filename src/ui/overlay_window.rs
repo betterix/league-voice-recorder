@@ -120,6 +120,7 @@ impl HudOverlayView {
 }
 
 impl Render for HudOverlayView {
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let h = &self.hud;
         let is_replay = h.mode == "REPLAY";

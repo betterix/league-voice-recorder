@@ -497,6 +497,7 @@ fn is_patch_outdated(rec_patch: &str, current_patch: &str) -> bool {
     norm(rec_patch) != norm(current_patch)
 }
 
+#[cfg_attr(feature = "hotpath", hotpath::measure)]
 pub fn merge_recordings(
     local_items: Vec<RecordingItem>,
     remote_items: &[CloudRecordingDto],
@@ -592,6 +593,7 @@ pub fn merge_recordings(
     out
 }
 
+#[cfg_attr(feature = "hotpath", hotpath::measure)]
 pub fn get_local_recordings_sync() -> Vec<RecordingItem> {
     let mut items = Vec::new();
     if let Ok(cfg) = AppConfig::load() {

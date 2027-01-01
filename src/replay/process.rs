@@ -5,6 +5,7 @@ pub struct RoflProcessDetector;
 
 impl RoflProcessDetector {
     /// Scans running processes and extracts any active `.rofl` file path and Game ID.
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn detect_running_rofl() -> Option<(String, PathBuf)> {
         // Fast guard: If League game process is not running, no .rofl can be running
         if !crate::lcu::LcuCredentials::is_game_process_running() {

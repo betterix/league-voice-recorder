@@ -62,6 +62,7 @@ impl LiveApiClient {
 
     /// Polls Riot's Live Client Data API (:2999/liveclientdata/gamestats)
     /// extracting ONLY gameTime (~40 bytes payload) with zero generic heap allocations.
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub async fn poll_game_time(&self) -> Result<Option<f64>, reqwest::Error> {
         // 1. Primary lightweight endpoint: /liveclientdata/gamestats
         // Payload is tiny (~40 bytes vs ~45 KB in allgamedata).

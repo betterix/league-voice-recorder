@@ -149,6 +149,7 @@ impl LcuCredentials {
 
     /// Queries the League Client Update (LCU) API for the current gameflow phase:
     /// e.g. "Lobby", "Matchmaking", "ReadyCheck", "ChampSelect", "InProgress", "None"
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub async fn get_gameflow_phase(&self) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
         use base64::engine::general_purpose::STANDARD as BASE64;
         use base64::Engine;
@@ -170,6 +171,7 @@ impl LcuCredentials {
     }
 
     /// Queries the LCU session API (/lol-gameflow/v1/session) to extract the official Game ID.
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub async fn get_game_id(&self) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
         use base64::engine::general_purpose::STANDARD as BASE64;
         use base64::Engine;
@@ -310,6 +312,7 @@ impl LcuCredentials {
     }
 
     /// Fetches the current League patch version: checks LCU first, falls back to Riot Data Dragon, then offline install binary.
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub async fn fetch_current_patch() -> String {
         if let Some(creds) = Self::find_active() {
             if let Some(p) = creds.get_game_patch().await {

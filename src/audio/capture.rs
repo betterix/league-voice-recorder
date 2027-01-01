@@ -133,6 +133,7 @@ impl AudioCaptureManager {
     }
 
     /// Enumerates all active Windows audio input devices (Microphones).
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn get_available_microphones() -> Vec<String> {
         let host = cpal::default_host();
         let mut list = Vec::new();
@@ -173,6 +174,7 @@ impl AudioCaptureManager {
     }
 
     /// Starts audio recording for Microphone and Loopback streaming to disk.
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn start(&mut self, chosen_mic: Option<&str>, discord_muted: Option<Arc<AtomicBool>>) -> Result<(), String> {
         self.is_capturing.store(true, Ordering::SeqCst);
         self.is_paused.store(false, Ordering::SeqCst);
@@ -610,6 +612,7 @@ impl AudioCaptureManager {
     }
 
     /// Pauses audio capture and truncates detection lag (default ~280ms) directly from disk.
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn pause_and_truncate_lag(&self, lag_ms: u32, sample_rate: u32) {
         self.is_paused.store(true, Ordering::SeqCst);
         let frames_to_cut = ((lag_ms as f64 / 1000.0) * sample_rate as f64) as u64;
@@ -634,6 +637,7 @@ impl AudioCaptureManager {
     }
 
     /// Starts live audio preview monitoring (computes peak levels for VU meter without recording to disk).
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn start_preview(&mut self, chosen_mic: Option<&str>) -> Result<(), String> {
         self.stop_preview();
 
@@ -870,6 +874,7 @@ impl AudioCaptureManager {
 
     /// Stops audio capture and returns temporary raw PCM files on disk (Discord/Loopback, Mic)
     /// along with the maximum byte size captured.
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn stop_and_take_files(&mut self) -> (PathBuf, PathBuf, u64) {
         self.is_capturing.store(false, Ordering::SeqCst);
         self.is_paused.store(false, Ordering::SeqCst);

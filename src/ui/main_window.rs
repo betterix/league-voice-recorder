@@ -3292,6 +3292,7 @@ impl MainWindowView {
 }
 
 impl Render for MainWindowView {
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let active_tab = self.active_tab;

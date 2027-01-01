@@ -40,6 +40,7 @@ impl Default for ReplayApiClient {
 }
 
 impl ReplayApiClient {
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub async fn get_playback_state(&self) -> Result<Option<ReplayPlaybackState>, reqwest::Error> {
         let http_url = "http://127.0.0.1:2999/replay/playback";
         let resp_opt = if self.prefer_http.load(Ordering::Relaxed) {

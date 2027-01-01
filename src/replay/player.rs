@@ -28,6 +28,7 @@ impl RodioPlayer {
         })
     }
 
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn load_file(&mut self, path: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let file = File::open(path)?;
         let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
@@ -89,6 +90,7 @@ impl RodioPlayer {
         self.player.get_pos().mul_f32(self.speed.max(0.1))
     }
 
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn seek(&mut self, position: Duration) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let speed = self.speed.max(0.1);
         let rodio_pos = position.div_f32(speed);
